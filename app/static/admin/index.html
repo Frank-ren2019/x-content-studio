@@ -1,0 +1,2217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>X 内容运营后台</title>
+  <link rel="stylesheet" href="./vendor/index.css">
+  <link rel="stylesheet" href="./style.css?v=20261210j">
+</head>
+<body>
+  <div id="app" v-cloak>
+    <!-- 启动加载 -->
+    <div v-if="booting" class="boot-screen">正在加载…</div>
+
+    <!-- 登录页 -->
+    <div v-if="!booting && !user" class="login-wrap">
+      <div class="login-card">
+        <h1 class="login-title">X 内容运营后台</h1>
+        <div class="login-sub">管理内容源、候选素材、草稿与发布计划</div>
+        <el-form :model="loginForm" label-position="top">
+          <el-form-item label="用户名">
+            <el-input v-model="loginForm.username" placeholder="admin" autocomplete="username" @keyup.enter="submitLogin"></el-input>
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="loginForm.password" type="password" show-password placeholder="请输入密码" autocomplete="current-password" @keyup.enter="submitLogin"></el-input>
+          </el-form-item>
+          <el-button type="primary" :loading="loginLoading" @click="submitLogin">登录</el-button>
+        </el-form>
+        <div class="login-hint">默认管理员账号为 admin，密码请查看服务端 .env 配置</div>
+      </div>
+    </div>
+
+    <!-- 主框架 -->
+    <div v-if="!booting && user" class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-name">X 内容运营</div>
+          <div class="brand-sub">Content Studio</div>
+        </div>
+        <nav class="nav">
+          <template v-for="(m, i) in menu" :key="m.key">
+            <div v-if="i === 0 || m.group !== menu[i - 1].group" class="nav-group">{{ m.group }}</div>
+            <button
+              type="button"
+              class="nav-item"
+              :class="{ active: page === m.key }"
+              @click="go(m.key)"
+            >
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path :d="m.icon"></path>
+              </svg>
+              <span class="nav-text">{{ m.label }}</span>
+            </button>
+          </template>
+        </nav>
+        <div class="sidebar-foot">独立开发者内容工作流</div>
+      </aside>
+
+      <div class="main">
+        <header class="topbar">
+          <div class="page-title">{{ currentLabel }}</div>
+          <div class="topbar-right">
+            <span class="topbar-user">当前用户：{{ user }}</span>
+            <el-button size="small" @click="logout">退出</el-button>
+          </div>
+        </header>
+
+        <div class="content">
+          <!-- 概览 -->
+          <div v-if="page === 'overview'" v-loading="loading.overview">
+            <div v-if="overview" class="stat-grid">
+              <div class="stat-card" v-for="s in statCards" :key="s.label">
+                <div class="stat-label">{{ s.label }}</div>
+                <div class="stat-value">{{ s.value }}</div>
+                <div class="stat-sub">{{ s.sub }}</div>
+              </div>
+            </div>
+
+            <div class="panel" v-if="overview">
+              <div class="panel-title">近 7 天发布量</div>
+              <div class="bar-chart">
+                <div class="bar-col" v-for="p in overview.series" :key="p.date">
+                  <div class="bar-value">{{ p.count }}</div>
+                  <div class="bar-track">
+                    <div class="bar-fill" :style="{ height: barHeight(p.count) }"></div>
+                  </div>
+                  <div class="bar-label">{{ shortDate(p.date) }}</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="two-col" v-if="overview">
+              <div class="panel">
+                <div class="panel-title">最近采集</div>
+                <el-table :data="overview.recent_items" size="small">
+                  <el-table-column label="标题" min-width="240">
+                    <template #default="scope">
+                      <span class="ellipsis">{{ scope.row.title }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="source_name" label="来源" width="120"></el-table-column>
+                  <el-table-column label="评分" width="70">
+                    <template #default="scope"><span class="score-num">{{ scope.row.score }}</span></template>
+                  </el-table-column>
+                  <el-table-column label="采集时间" width="170">
+                    <template #default="scope">{{ fmt(scope.row.fetched_at) }}</template>
+                  </el-table-column>
+                  <template #empty>
+                    <el-empty description="暂无采集内容" :image-size="60"></el-empty>
+                  </template>
+                </el-table>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">最近草稿</div>
+                <el-table :data="overview.recent_posts" size="small">
+                  <el-table-column label="标题" min-width="220">
+                    <template #default="scope">
+                      <span class="ellipsis">{{ scope.row.item_title || '未命名草稿' }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="格式" width="100">
+                    <template #default="scope">{{ postTypeLabel(scope.row.post_type) }}</template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="100">
+                    <template #default="scope">
+                      <el-tag :type="statusType(scope.row.quality_status)" size="small">{{ statusText(scope.row.quality_status) }}</el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="创建时间" width="170">
+                    <template #default="scope">{{ fmt(scope.row.created_at) }}</template>
+                  </el-table-column>
+                  <template #empty>
+                    <el-empty description="暂无草稿" :image-size="60"></el-empty>
+                  </template>
+                </el-table>
+              </div>
+            </div>
+
+            <el-empty v-if="!loading.overview && !overview" description="暂无统计数据"></el-empty>
+          </div>
+
+          <!-- 内容源 -->
+          <div v-if="page === 'sources'" v-loading="loading.sources">
+            <div class="toolbar">
+              <div class="toolbar-title">内容源</div>
+              <el-button type="primary" @click="openSourceDialog(null)">新建来源</el-button>
+            </div>
+
+            <div v-if="sourceRunResult" class="run-result" :class="sourceRunResult.ok ? 'ok' : 'bad'">
+              <span>{{ sourceRunResult.text }}</span>
+              <el-button link size="small" @click="sourceRunResult = null">关闭</el-button>
+            </div>
+
+            <div class="panel">
+              <el-table :data="sources">
+                <el-table-column label="名称" min-width="160">
+                  <template #default="scope"><b>{{ scope.row.name }}</b></template>
+                </el-table-column>
+                <el-table-column label="类型" width="120">
+                  <template #default="scope">{{ sourceTypeLabel(scope.row.source_type) }}</template>
+                </el-table-column>
+                <el-table-column label="启用" width="80">
+                  <template #default="scope">
+                    <el-switch v-model="scope.row.enabled" @change="toggleSource(scope.row)"></el-switch>
+                  </template>
+                </el-table-column>
+                <el-table-column label="采集间隔" width="100">
+                  <template #default="scope">{{ scope.row.interval_minutes }} 分钟</template>
+                </el-table-column>
+                <el-table-column label="上次采集" width="170">
+                  <template #default="scope">{{ fmt(scope.row.last_run_at) }}</template>
+                </el-table-column>
+                <el-table-column label="最近错误" min-width="200" show-overflow-tooltip>
+                  <template #default="scope">
+                    <span :class="{ 'error-text': scope.row.last_error }">{{ scope.row.last_error || '-' }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="210" fixed="right">
+                  <template #default="scope">
+                    <el-button link type="primary" size="small" :loading="runningSourceId === scope.row.id" @click="runSource(scope.row)">立即采集</el-button>
+                    <el-button link type="primary" size="small" @click="openSourceDialog(scope.row)">编辑</el-button>
+                    <el-button link type="danger" size="small" @click="deleteSource(scope.row)">删除</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="还没有配置内容源" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+            </div>
+
+            <el-dialog v-model="sourceDialog" :title="sourceEditing ? '编辑来源' : '新建来源'" width="600px">
+              <el-form label-width="92px" label-position="left">
+                <el-form-item label="名称">
+                  <el-input v-model="sourceForm.name" placeholder="例如 Product Hunt"></el-input>
+                </el-form-item>
+                <el-form-item label="类型">
+                  <el-select v-model="sourceForm.source_type" style="width: 100%">
+                    <el-option v-for="(label, value) in sourceTypes" :key="value" :label="label" :value="value"></el-option>
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="地址">
+                  <el-input v-model="sourceForm.url" placeholder="RSS 地址或站点首页，Hacker News 可留空"></el-input>
+                </el-form-item>
+                <el-form-item label="采集间隔">
+                  <el-input-number v-model="sourceForm.interval_minutes" :min="5" :max="1440"></el-input-number>
+                  <span class="muted" style="margin-left: 8px">分钟</span>
+                </el-form-item>
+                <el-form-item label="启用">
+                  <el-switch v-model="sourceForm.enabled"></el-switch>
+                </el-form-item>
+                <el-form-item label="高级配置">
+                  <el-input v-model="sourceConfigText" type="textarea" :rows="7" spellcheck="false"></el-input>
+                  <div class="muted" style="font-size: 12px; line-height: 1.6; margin-top: 6px">{{ sourceConfigHint }}</div>
+                </el-form-item>
+              </el-form>
+              <template #footer>
+                <el-button @click="sourceDialog = false">取消</el-button>
+                <el-button type="primary" :loading="sourceSaving" @click="saveSource">保存</el-button>
+              </template>
+            </el-dialog>
+          </div>
+
+          <!-- GitHub 增长榜 -->
+          <div v-if="page === 'github'" v-loading="loading.github">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-radio-group v-model="githubWindow" size="small" @change="loadGithub">
+                  <el-radio-button value="trending">近 7 天热门</el-radio-button>
+                  <el-radio-button value="rising">新项目飙升</el-radio-button>
+                  <el-radio-button value="24h">24 小时</el-radio-button>
+                  <el-radio-button value="7d">7 天</el-radio-button>
+                  <el-radio-button value="30d">30 天增长</el-radio-button>
+                  <el-radio-button value="month">本月增长</el-radio-button>
+                  <el-radio-button value="new">本月新建</el-radio-button>
+                  <el-radio-button value="practical">实用资源</el-radio-button>
+                </el-radio-group>
+                <el-input
+                  v-model="githubQuery"
+                  placeholder="搜索仓库或描述"
+                  clearable
+                  style="width: 210px"
+                  @keyup.enter="loadGithub"
+                  @clear="loadGithub"
+                ></el-input>
+                <el-input
+                  v-model="githubLanguage"
+                  placeholder="语言，如 Python"
+                  clearable
+                  style="width: 140px"
+                  @keyup.enter="loadGithub"
+                  @clear="loadGithub"
+                ></el-input>
+                <el-button @click="loadGithub">查询</el-button>
+                <el-checkbox v-if="githubWindow === 'trending'" v-model="githubYoungOnly" @change="loadGithub">仅看 2 年内创建</el-checkbox>
+              </div>
+              <div class="toolbar-left">
+                <span class="muted" v-if="githubStatus">
+                  仓库 {{ githubStatus.repo_count }} · 快照 {{ githubStatus.snapshot_count }}
+                  <template v-if="githubStatus.last_collect_at"> · 上次采集 {{ fmt(githubStatus.last_collect_at) }}</template>
+                </span>
+                <el-button type="primary" :loading="githubCollecting" @click="collectGithub">立即采集</el-button>
+                <el-button :loading="githubPracticalSeeding" @click="seedPractical">导入标杆</el-button>
+                <el-button :loading="githubPracticalSeeding" @click="enrichPractical">重评实用性</el-button>
+              </div>
+            </div>
+
+            <div class="muted" style="margin: 4px 0 10px">
+              近 7 天热门直接取 GitHub Trending 的本周 Star 增量，和本地快照历史无关，也不会被几年前的老项目霸榜；默认只显示 2 年内创建的项目。新项目飙升只取 120 天内创建、按日均 Star 排序。本月增长 / 30 天增长仍按快照差值，历史不足会明确标注。「实用资源」不看热度，按清单/指南/免费额度/可复制代码/README 完整度等信号打分排序，点「导入标杆」可先把 awesome-free-ai-apis 同类的已验证项目补进来。
+            </div>
+
+            <div v-if="githubResult" class="run-result ok">
+              <span>{{ githubResult }}</span>
+              <el-button link size="small" @click="githubResult = null">关闭</el-button>
+            </div>
+            <div v-if="githubPracticalResult" class="run-result ok">
+              <span>{{ githubPracticalResult }}</span>
+              <el-button link size="small" @click="githubPracticalResult = ''">关闭</el-button>
+            </div>
+
+            <el-alert
+              v-if="githubStatus && !githubStatus.token_configured"
+              type="warning"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 12px"
+              title="未配置 GitHub Token，Search 额度较低（约 10 次/分钟）。到「设置」填写后可提高采集额度。"
+            ></el-alert>
+            <el-alert
+              v-if="githubStatus && githubStatus.last_error"
+              type="error"
+              :closable="false"
+              show-icon
+              style="margin-bottom: 12px"
+              :title="'最近采集错误：' + githubStatus.last_error"
+            ></el-alert>
+
+            <div class="panel">
+              <div class="gh-meta" v-if="githubData">
+                <span>窗口：{{ githubWindowLabel }}</span>
+                <span>数据时间：{{ fmt(githubData.latest_snapshot_at) }}</span>
+                <span>仓库总数：{{ githubData.total_repos }}</span>
+                <span>本月新建：{{ githubData.month_new_repos }}</span>
+              </div>
+              <el-table :data="githubData ? githubData.items : []">
+                <el-table-column label="#" width="55">
+                  <template #default="scope">{{ scope.$index + 1 }}</template>
+                </el-table-column>
+                <el-table-column label="仓库" min-width="300">
+                  <template #default="scope">
+                    <a :href="scope.row.html_url" target="_blank" rel="noopener noreferrer" class="gh-repo">{{ scope.row.full_name }}</a>
+                    <div class="gh-desc">{{ scope.row.description || '无描述' }}</div>
+                    <div class="zh-text" v-if="scope.row.description_zh">{{ scope.row.description_zh }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="Star" width="90">
+                  <template #default="scope"><b>{{ scope.row.stars }}</b></template>
+                </el-table-column>
+                <el-table-column label="实用度" width="110">
+                  <template #default="scope">
+                    <el-tooltip v-if="scope.row.practical_tag" :content="practicalReason(scope.row)" placement="top">
+                      <el-tag size="small" type="success">{{ scope.row.practical_tag }} {{ scope.row.practical_score }}</el-tag>
+                    </el-tooltip>
+                    <span v-else class="muted">-</span>
+                  </template>
+                </el-table-column>
+                <el-table-column :label="githubWindow === 'rising' ? '日均增长' : githubWindow === 'trending' ? '7 天增长' : '增长'" width="150">
+                  <template #default="scope">
+                    <span v-if="githubWindow !== 'rising' && githubWindow !== 'trending' && scope.row.insufficient_history" class="muted">历史不足</span>
+                    <span v-else :class="gainClass(githubGainValue(scope.row))">{{ gainText(scope.row) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="language" label="语言" width="110"></el-table-column>
+                <el-table-column label="创建时间" width="120">
+                  <template #default="scope">
+                    {{ dateOnly(scope.row.created_at) }}
+                    <span v-if="githubWindow === 'rising' && scope.row.age_days" class="muted">（{{ scope.row.age_days }} 天）</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="最近推送" width="120">
+                  <template #default="scope">{{ dateOnly(scope.row.pushed_at) }}</template>
+                </el-table-column>
+                <el-table-column label="快照时间" width="170">
+                  <template #default="scope">{{ fmt(scope.row.snapshot_at) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="190" fixed="right">
+                  <template #default="scope">
+                    <el-button link type="primary" size="small" @click="writeGithubPillar(scope.row)">写推荐帖</el-button>
+                    <el-button link type="primary" size="small" @click="importRepo(scope.row)">导入候选池</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="暂无 GitHub 数据，先点右上角立即采集" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+              <div class="muted" style="margin-top: 10px">
+                近 7 天热门来自 GitHub Trending（第三方口径的本周增量），不是本地快照差值。新项目飙升的「日均增长」= 当前 Star ÷ 项目年龄，是热度代理指标。24 小时 / 7 天 / 30 天 / 本月增长使用快照差值，历史不足时不显示精确增量。
+              </div>
+            </div>
+          </div>
+
+          <!-- 话题聚合 -->
+          <div v-if="page === 'topics'" v-loading="loading.topics">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-select v-model="topicStatus" style="width: 130px" @change="loadTopics">
+                  <el-option label="活跃话题" value="active"></el-option>
+                  <el-option label="已忽略" value="ignored"></el-option>
+                  <el-option label="全部" value=""></el-option>
+                </el-select>
+                <el-input
+                  v-model="topicQuery"
+                  placeholder="搜索话题标题"
+                  clearable
+                  style="width: 240px"
+                  @keyup.enter="loadTopics"
+                  @clear="loadTopics"
+                ></el-input>
+                <el-button @click="loadTopics">搜索</el-button>
+              </div>
+              <div class="toolbar-left">
+                <span class="muted">共 {{ topicsData.total }} 个话题 · 已生成草稿 {{ topicsData.draft_topics }} 个</span>
+                <el-button :loading="topicRebuilding" @click="rebuildTopics">重建聚合</el-button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <el-table :data="topicsData.items">
+                <el-table-column label="话题" min-width="340">
+                  <template #default="scope">
+                    <button type="button" class="link-btn" @click="openTopic(scope.row)">{{ scope.row.title }}</button>
+                    <div class="gh-desc">{{ (scope.row.entities || []).join(' · ') || '未识别到实体' }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="译文" min-width="280">
+                  <template #default="scope">
+                    <span v-if="scope.row.title_zh">{{ scope.row.title_zh }}</span>
+                    <span v-else class="muted">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="分类" width="100">
+                  <template #default="scope">{{ topicCategoryLabel(scope.row.category) }}</template>
+                </el-table-column>
+                <el-table-column label="来源 / 条目" width="120">
+                  <template #default="scope">{{ scope.row.source_count }} 源 · {{ scope.row.item_count }} 条</template>
+                </el-table-column>
+                <el-table-column label="最新时间" width="170">
+                  <template #default="scope">{{ fmt(scope.row.last_seen_at) }}</template>
+                </el-table-column>
+                <el-table-column label="状态" width="110">
+                  <template #default="scope">
+                    <el-tag v-if="scope.row.has_draft" type="success" size="small">已有草稿</el-tag>
+                    <el-tag v-else type="info" size="small">未生成</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="140" fixed="right">
+                  <template #default="scope">
+                    <el-button link type="primary" size="small" @click="openTopic(scope.row)">查看</el-button>
+                    <el-button v-if="scope.row.status === 'active'" link type="danger" size="small" @click="ignoreTopic(scope.row)">忽略</el-button>
+                    <el-button v-else link type="primary" size="small" @click="restoreTopic(scope.row)">恢复</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="暂无聚合话题，先采集内容或点「重建聚合」" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+              <div class="muted" style="margin-top: 10px">
+                同一事件被多个来源报道时会归入同一话题。生成前先看话题里是否已有草稿，避免同一件事重复发布。
+              </div>
+            </div>
+
+            <el-drawer v-model="topicDrawer" title="话题详情" size="720px">
+              <div v-loading="topicLoading">
+                <template v-if="topicDetail">
+                  <h2 class="detail-title">{{ topicDetail.title }}</h2>
+                  <div class="zh-text" v-if="topicDetail.title_zh">{{ topicDetail.title_zh }}</div>
+                  <div class="meta-row">
+                    <el-tag size="small">{{ topicCategoryLabel(topicDetail.category) }}</el-tag>
+                    <span>{{ topicDetail.source_count }} 个来源</span>
+                    <span>{{ topicDetail.item_count }} 条内容</span>
+                    <span>最新：{{ fmt(topicDetail.last_seen_at) }}</span>
+                  </div>
+
+                  <div class="section" v-if="topicDetail.entities && topicDetail.entities.length">
+                    <div class="section-title">实体</div>
+                    <el-tag v-for="e in topicDetail.entities" :key="e" size="small" class="tag-gap">{{ e }}</el-tag>
+                  </div>
+
+                  <el-alert
+                    v-if="topicDetail.has_draft"
+                    type="warning"
+                    :closable="false"
+                    show-icon
+                    style="margin-bottom: 12px"
+                    title="该话题已经有草稿，优先修改现有草稿，避免重复发布同一事件"
+                  ></el-alert>
+
+                  <div class="section">
+                    <div class="section-title">来源内容</div>
+                    <div class="test-card" v-for="item in topicDetail.items" :key="item.id">
+                      <div class="test-head">
+                        <a :href="item.canonical_url" target="_blank" rel="noopener noreferrer" class="gh-repo">{{ item.title }}</a>
+                        <el-tag v-if="item.has_draft" type="success" size="small">已有草稿</el-tag>
+                      </div>
+                      <div class="zh-text" v-if="item.title_zh">{{ item.title_zh }}</div>
+                      <div class="muted" style="margin: 6px 0">
+                        {{ item.source_name || '-' }} · {{ fmt(item.published_at) }} · 评分 {{ item.score }}
+                      </div>
+                      <div class="muted" style="margin-bottom: 8px">{{ preview(item.summary, 120) }}</div>
+                      <el-button size="small" type="primary" plain @click="topicGenerate(item)">生成草稿</el-button>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </el-drawer>
+          </div>
+
+          <!-- 需求线索 -->
+          <div v-if="page === 'leads'" v-loading="loading.leads">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-select v-model="leadMinSignal" style="width: 160px" @change="loadLeads">
+                  <el-option label="信号 ≥ 50" :value="50"></el-option>
+                  <el-option label="信号 ≥ 70" :value="70"></el-option>
+                  <el-option label="信号 ≥ 85" :value="85"></el-option>
+                </el-select>
+                <el-button @click="loadLeads">刷新</el-button>
+              </div>
+              <div class="toolbar-meta">共 {{ leadsData.total }} 条线索</div>
+            </div>
+
+            <div class="panel">
+              <el-table :data="leadsData.items">
+                <el-table-column label="需求" min-width="320">
+                  <template #default="scope">
+                    <button type="button" class="link-btn" @click="openItem(scope.row)">{{ scope.row.business_need || scope.row.title }}</button>
+                    <div class="gh-desc">{{ scope.row.title }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="类型" width="110">
+                  <template #default="scope">{{ leadTypeLabel(scope.row.business_type) }}</template>
+                </el-table-column>
+                <el-table-column label="信号" width="90">
+                  <template #default="scope">
+                    <el-tag :type="scope.row.business_signal >= 85 ? 'danger' : 'warning'" size="small">{{ scope.row.business_signal }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="source_name" label="来源" width="140"></el-table-column>
+                <el-table-column label="时间" width="170">
+                  <template #default="scope">{{ fmt(scope.row.published_at) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="200" fixed="right">
+                  <template #default="scope">
+                    <a :href="scope.row.canonical_url" target="_blank" rel="noopener noreferrer" class="link-btn">原文</a>
+                    <el-button link type="primary" size="small" @click="openGenerate(scope.row)">生成草稿</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="暂无高信号需求，先点候选池的「重新分析」补充识别" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+              <div class="muted" style="margin-top: 10px">
+                信号来自内容分析：社区里明确提到自动化、数据采集、API 集成或找人开发的帖子会被识别为线索。点「生成草稿」可做成「真实问题解答」类内容，也是潜在客户来源。
+              </div>
+            </div>
+          </div>
+
+          <!-- 候选池 -->
+          <div v-if="page === 'items'" v-loading="loading.items">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-select v-model="itemQuery.status" placeholder="全部状态" style="width: 140px" @change="searchItems">
+                  <el-option label="全部状态" value=""></el-option>
+                  <el-option label="新采集" value="new"></el-option>
+                  <el-option label="已分析" value="analyzed"></el-option>
+                  <el-option label="已生成" value="generated"></el-option>
+                  <el-option label="已忽略" value="ignored"></el-option>
+                </el-select>
+                <el-input
+                  v-model="itemQuery.q"
+                  placeholder="搜索标题或摘要"
+                  clearable
+                  style="width: 260px"
+                  @keyup.enter="searchItems"
+                  @clear="searchItems"
+                ></el-input>
+                <el-button type="primary" @click="searchItems">搜索</el-button>
+                <el-button plain @click="openImportX">导入 X 链接</el-button>
+                <el-button plain :loading="batchAnalyzing" @click="analyzeBatch">
+                  {{ batchAnalyzing ? '分析中 ' + batchDone + ' 条…' : '批量分析' }}
+                </el-button>
+              </div>
+              <div class="toolbar-meta">共 {{ items.total }} 条</div>
+            </div>
+
+            <div class="panel">
+              <el-table :data="items.items">
+                <el-table-column label="标题" min-width="320">
+                  <template #default="scope">
+                    <button type="button" class="link-btn" @click="openItem(scope.row)">{{ scope.row.title }}</button>
+                  </template>
+                </el-table-column>
+                <el-table-column label="译文" min-width="300">
+                  <template #default="scope">
+                    <span v-if="scope.row.title_zh">{{ scope.row.title_zh }}</span>
+                    <span v-else class="muted">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="source_name" label="来源" width="130"></el-table-column>
+                <el-table-column label="话题" width="210">
+                  <template #default="scope">
+                    <template v-if="scope.row.topic_title">
+                      <span class="ellipsis">{{ scope.row.topic_title }}</span>
+                      <span class="muted">（{{ scope.row.topic_item_count }} 条）</span>
+                      <el-tag v-if="scope.row.topic_generated" type="warning" size="small" style="margin-left: 6px">已生成</el-tag>
+                    </template>
+                    <span v-else class="muted">-</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="评分" width="80">
+                  <template #default="scope"><span class="score-num">{{ scope.row.score }}</span></template>
+                </el-table-column>
+                <el-table-column label="状态" width="100">
+                  <template #default="scope">
+                    <el-tag :type="statusType(scope.row.status)" size="small">{{ statusText(scope.row.status) }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="发布时间" width="180">
+                  <template #default="scope">{{ fmt(scope.row.published_at) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="230" fixed="right">
+                  <template #default="scope">
+                    <el-button link type="primary" size="small" :loading="analyzingId === scope.row.id" @click="analyzeItem(scope.row)">重新评分</el-button>
+                    <el-button link size="small" @click="ignoreItem(scope.row)">忽略</el-button>
+                    <el-button link type="primary" size="small" @click="openGenerate(scope.row)">生成草稿</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="没有符合条件的候选内容" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+              <div class="pager">
+                <el-pagination
+                  layout="total, prev, pager, next"
+                  :total="items.total"
+                  :page-size="itemQuery.page_size"
+                  :current-page="itemQuery.page"
+                  @current-change="onItemPage"
+                ></el-pagination>
+              </div>
+            </div>
+
+            <!-- 内容详情抽屉 -->
+          </div>
+
+          <!-- X 帖拆解 -->
+          <div v-if="page === 'xthread'">
+            <div class="panel">
+              <div class="panel-title">X 帖拆解</div>
+              <div class="muted" style="margin-bottom: 14px">
+                贴一条 X 链接，先把正文读出来。评论区能自动抓就自动抓，抓不到就整段粘进来。然后出一份能照着做的方案，外加一条能发的帖子。
+              </div>
+              <div style="display: flex; gap: 10px">
+                <el-input
+                  v-model="xtUrl"
+                  placeholder="https://x.com/xxx/status/1234567890"
+                  clearable
+                  @keyup.enter="loadThread"
+                ></el-input>
+                <el-button type="primary" :loading="xtLoading" @click="loadThread">读取原帖</el-button>
+                <el-button :loading="xtRecordsLoading" @click="xtShowRecords = !xtShowRecords">
+                  拆解记录 {{ xtRecords.length ? '(' + xtRecords.length + ')' : '' }}
+                </el-button>
+              </div>
+            </div>
+
+            <!-- 拆解记录：每次生成方案都会自动留档，可再打开 -->
+            <div class="panel" v-if="xtShowRecords">
+              <div class="section-head">
+                <div class="panel-title" style="margin: 0">拆解记录</div>
+                <div style="display: flex; gap: 8px; align-items: center">
+                  <el-input
+                    v-model="xtRecordKeyword"
+                    placeholder="搜标题 / 作者 / 正文"
+                    size="small"
+                    style="width: 200px"
+                    clearable
+                    @keyup.enter="loadThreadRecords"
+                    @clear="loadThreadRecords"
+                  ></el-input>
+                  <el-button size="small" :loading="xtRecordsLoading" @click="loadThreadRecords">刷新</el-button>
+                </div>
+              </div>
+              <div class="muted" v-if="!xtRecords.length">
+                还没有记录。贴链接生成一次方案，就会自动存一条，之后随时能打开。
+              </div>
+              <div class="xt-records" v-else>
+                <div
+                  v-for="r in xtRecords"
+                  :key="r.id"
+                  class="xt-record"
+                  :class="{ active: r.id === xtRecordId }"
+                >
+                  <div class="xt-record-main">
+                    <div class="xt-record-title">{{ r.title || '（没有标题）' }}</div>
+                    <div class="xt-record-meta">
+                      <span v-if="r.screen_name">@{{ r.screen_name }}</span>
+                      <span>{{ fmt(r.created_at) }}</span>
+                      <span v-if="r.comment_count">评论 {{ r.comment_count }} 条</span>
+                      <el-tag v-if="r.draft_id" size="small" type="success">已进草稿</el-tag>
+                      <el-tag v-else size="small" type="info">无草稿</el-tag>
+                    </div>
+                  </div>
+                  <div class="xt-record-actions">
+                    <el-button link type="primary" size="small" @click="openThreadRecord(r)">打开</el-button>
+                    <el-button link size="small" @click="recordToDraft(r)">再存草稿</el-button>
+                    <el-button link type="danger" size="small" @click="deleteThreadRecord(r)">删除</el-button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" v-if="xtTweet">
+              <div class="section-head">
+                <div class="panel-title" style="margin: 0">原帖</div>
+                <el-button size="small" plain @click="copyText(xtTweet.text)">复制正文</el-button>
+              </div>
+              <div class="meta-row">
+                <b>@{{ xtTweet.screen_name || '-' }}</b>
+                <span>{{ xtTweet.name }}</span>
+                <span v-if="xtTweet.followers">粉丝 {{ xtTweet.followers }}</span>
+                <span v-if="xtTweet.created_at">{{ fmt(xtTweet.created_at) }}</span>
+                <span v-if="xtHasMetrics">
+                  赞 {{ xtTweet.metrics.likes || 0 }} · 转 {{ xtTweet.metrics.retweets || 0 }} · 回 {{ xtTweet.metrics.replies || 0 }}
+                </span>
+              </div>
+              <p class="prewrap">{{ xtTweet.text }}</p>
+
+              <div class="section-head" style="margin-top: 20px">
+                <div class="section-title" style="margin: 0">Tabbit 总结</div>
+                <span class="muted">可选，用它代替手抄评论</span>
+              </div>
+              <div style="display: flex; gap: 10px">
+                <el-input
+                  v-model="xtTabbitInput"
+                  placeholder="在 Tabbit 里打开帖子后，把面板链接粘到这里：https://web.tabbit.ai/panel/xxxx"
+                  clearable
+                  @keyup.enter="loadTabbitRoom"
+                ></el-input>
+                <el-button :loading="xtTabbitLoading" @click="loadTabbitRoom">从 Tabbit 读取</el-button>
+              </div>
+              <div class="muted" v-if="xtTabbitNote" style="margin-top: 6px">{{ xtTabbitNote }}</div>
+              <el-input
+                v-if="xtReference"
+                v-model="xtReference"
+                type="textarea"
+                :rows="6"
+                style="margin-top: 10px"
+              ></el-input>
+              <div class="muted" v-if="xtReference" style="margin-top: 6px">
+                这段会作为「评论证据」喂给模型，可以删掉不要的部分。
+              </div>
+
+              <div class="section-head" style="margin-top: 20px">
+                <div class="section-title" style="margin: 0">评论区</div>
+                <div style="display: flex; align-items: center; gap: 10px">
+                  <span class="muted" v-if="xtCommentLines">已识别 {{ xtCommentLines }} 条</span>
+                  <el-button size="small" :loading="xtReplyLoading" @click="tryFetchReplies">自动抓评论</el-button>
+                </div>
+              </div>
+              <el-input
+                v-model="xtComments"
+                type="textarea"
+                :rows="9"
+                placeholder="把评论区整段复制粘进来，一条一行。带 @用户名、点赞数、时间也没关系，会自动清洗。"
+              ></el-input>
+              <div class="muted" v-if="xtReplyNote" style="margin-top: 8px">{{ xtReplyNote }}</div>
+
+              <div class="card-actions">
+                <el-button type="primary" :loading="xtAnalyzing" @click="analyzeThread">
+                  {{ xtAnalyzing ? '在想…' : '生成方案' }}
+                </el-button>
+                <span class="muted">走模型，一次几秒到十几秒</span>
+              </div>
+            </div>
+
+            <div class="panel" v-if="xtResult">
+              <div class="section-head">
+                <div class="panel-title" style="margin: 0">{{ xtResult.title }}</div>
+                <div>
+                  <el-tag v-if="xtSavedId" size="small" type="success" style="margin-right: 8px">
+                    草稿 #{{ xtSavedId }} 待审核
+                  </el-tag>
+                  <el-button size="small" type="primary" v-if="xtSavedId" @click="gotoDraft">去审核</el-button>
+                  <el-button size="small" type="primary" plain v-else :loading="xtSaving" @click="saveThreadDraft">
+                    存入草稿
+                  </el-button>
+                  <el-button size="small" plain @click="copyText(xtFullText)">复制全文</el-button>
+                </div>
+              </div>
+
+              <div class="section" v-if="xtResult.ask">
+                <div class="section-title">他在问什么</div>
+                <p class="prewrap">{{ xtResult.ask }}</p>
+              </div>
+
+              <div class="section" v-if="xtResult.facts && xtResult.facts.length">
+                <div class="section-title">已知事实</div>
+                <ul class="bullet-list">
+                  <li v-for="(f, i) in xtResult.facts" :key="'f' + i">{{ f }}</li>
+                </ul>
+              </div>
+
+              <div class="section" v-if="xtResult.consensus && xtResult.consensus.length">
+                <div class="section-title">评论区怎么说</div>
+                <ul class="bullet-list">
+                  <li v-for="(c, i) in xtResult.consensus" :key="'c' + i">{{ c }}</li>
+                </ul>
+              </div>
+
+              <div class="section" v-if="xtResult.disagreements && xtResult.disagreements.length">
+                <div class="section-title">吵起来的点</div>
+                <ul class="bullet-list">
+                  <li v-for="(d, i) in xtResult.disagreements" :key="'d' + i">{{ d }}</li>
+                </ul>
+              </div>
+
+              <div class="section" v-if="xtResult.traps && xtResult.traps.length">
+                <div class="section-title">坑</div>
+                <ul class="bullet-list">
+                  <li v-for="(t, i) in xtResult.traps" :key="'t' + i">{{ t }}</li>
+                </ul>
+              </div>
+
+              <div class="section" v-if="xtResult.verdict">
+                <div class="section-title">结论</div>
+                <p class="prewrap" style="font-weight: 600">{{ xtResult.verdict }}</p>
+              </div>
+
+              <div class="section" v-if="xtResult.steps && xtResult.steps.length">
+                <div class="section-title">怎么做</div>
+                <ol class="bullet-list">
+                  <li v-for="(s, i) in xtResult.steps" :key="'s' + i">{{ s }}</li>
+                </ol>
+              </div>
+
+              <div class="section" v-if="xtResult.cost">
+                <div class="section-title">成本</div>
+                <p class="prewrap">{{ xtResult.cost }}</p>
+              </div>
+
+              <div class="section" v-if="xtResult.risks && xtResult.risks.length">
+                <div class="section-title">还是会失败的地方</div>
+                <ul class="bullet-list">
+                  <li v-for="(r, i) in xtResult.risks" :key="'r' + i">{{ r }}</li>
+                </ul>
+              </div>
+
+              <div class="section" v-if="xtResult.post">
+                <div class="section-head">
+                  <div class="section-title" style="margin: 0">帖子草稿</div>
+                  <el-button size="small" type="primary" plain @click="copyText(xtResult.post)">复制帖子</el-button>
+                </div>
+                <p class="zh-block">{{ xtResult.post }}</p>
+                <div class="muted" style="margin-top: 6px">
+                  {{ xtResult.post.length }} 字 · 中文按 X 权重算，110 字内比较稳
+                </div>
+              </div>
+
+              <div class="muted" v-if="!xtResult.comment_count">
+                这次只有正文，没读到评论。方案是按常理推的，涉及钱和身份的部分，务必自己再核一遍。
+              </div>
+            </div>
+          </div>
+
+          <!-- 内容栏目：GitHub 工具 / AI 政策 / AI 资源 -->
+          <div v-if="page === 'pillars'">
+            <div class="panel">
+              <div class="section-head">
+                <div class="panel-title" style="margin: 0">一周选题</div>
+                <el-button size="small" type="primary" plain :loading="weekPlanning" @click="planWeek">
+                  {{ weekPlan.length ? '换一批' : '排一周' }}
+                </el-button>
+              </div>
+              <div class="muted" v-if="!weekPlan.length">
+                按 40% 实测对比 / 25% 工具发现 / 20% 政策判断 / 15% 资源分享 排 6 条，周日复盘。只排素材，不调模型，排完可以逐条改。
+              </div>
+              <template v-else>
+                <div class="muted" style="margin: 6px 0 10px">{{ weekNote }} · 这次可生成 {{ weekReadyCount }} 条</div>
+                <el-table :data="weekPlan">
+                  <el-table-column prop="day" label="日期" width="76"></el-table-column>
+                  <el-table-column label="栏目 / 目标" width="190">
+                    <template #default="scope">
+                      <span>{{ scope.row.slot }}</span>
+                      <el-tag v-if="scope.row.goal_label" size="small" type="info" style="margin-left: 6px">{{ scope.row.goal_label }}</el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="素材" min-width="320">
+                    <template #default="scope">
+                      <div>{{ scope.row.title }}</div>
+                      <div class="gh-desc">{{ scope.row.desc }}</div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="meta" label="数据" width="170"></el-table-column>
+                  <el-table-column label="状态" width="150">
+                    <template #default="scope">
+                      <span v-if="!scope.row.ready" class="muted">缺素材，手动贴一条</span>
+                      <span v-else-if="scope.row.status === '不建议发'" class="muted">不建议发，跳过</span>
+                      <span v-else-if="scope.row.status" class="gain-up">{{ scope.row.status }}</span>
+                      <span v-else class="muted">待生成</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="86" fixed="right">
+                    <template #default="scope">
+                      <el-button
+                        v-if="scope.row.ready && !scope.row.status"
+                        link
+                        type="primary"
+                        size="small"
+                        :loading="weekRunning"
+                        @click="runWeekDay(scope.row)"
+                      >生成</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+                <div class="card-actions" style="margin-top: 10px">
+                  <el-button type="primary" :loading="weekRunning" @click="runWeek">全部生成并存草稿</el-button>
+                  <span class="muted" v-if="weekRunning">{{ weekDone }} / {{ weekTotal }}</span>
+                  <span class="muted" v-else>每条几秒，6 条约半分钟</span>
+                </div>
+              </template>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title">内容栏目</div>
+              <div class="muted" style="margin-bottom: 12px">
+                三个固定栏目，各有一套写法和选材口径。GitHub 走榜单数据，政策和资源以手动贴素材为主、候选列表为辅。
+              </div>
+              <el-radio-group v-model="pillarKind" @change="loadPillars">
+                <el-radio-button value="github">GitHub 工具</el-radio-button>
+                <el-radio-button value="policy">AI 政策</el-radio-button>
+                <el-radio-button value="resource">AI 资源</el-radio-button>
+              </el-radio-group>
+              <div style="margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+                <span class="muted">这次想要：</span>
+                <el-radio-group v-model="pillarGoal" size="small">
+                  <el-radio-button value="reach">传播型</el-radio-button>
+                  <el-radio-button value="talk">讨论型</el-radio-button>
+                </el-radio-group>
+                <span class="muted">
+                  {{ pillarGoal === 'reach'
+                    ? '数字和结论放最前面，结尾给获取方式，不硬加提问'
+                    : '开头给一个能被反驳的判断，结尾二选一或问具体处境' }}
+                </span>
+              </div>
+            </div>
+
+            <!-- GitHub 工具 -->
+            <div v-if="pillarKind === 'github'">
+              <div class="toolbar">
+                <div class="toolbar-left">
+                  <el-select v-model="pillarGithubWindow" style="width: 150px" @change="loadPillarGithub">
+                    <el-option label="近 7 天热门" value="trending"></el-option>
+                    <el-option label="新项目飙升" value="rising"></el-option>
+                    <el-option label="7 天增长" value="7d"></el-option>
+                    <el-option label="30 天增长" value="30d"></el-option>
+                    <el-option label="本月新建" value="new"></el-option>
+                  </el-select>
+                  <el-input
+                    v-model="pillarGithubQuery"
+                    placeholder="搜索仓库或描述"
+                    clearable
+                    style="width: 220px"
+                    @keyup.enter="loadPillarGithub"
+                    @clear="loadPillarGithub"
+                  ></el-input>
+                  <el-button @click="loadPillarGithub">查询</el-button>
+                </div>
+                <div class="toolbar-meta">共 {{ pillarGithub.length }} 个候选</div>
+              </div>
+
+              <div class="panel" v-loading="loading.pillars">
+                <el-table :data="pillarGithub">
+                  <el-table-column label="仓库" min-width="340">
+                    <template #default="scope">
+                      <a :href="scope.row.url" target="_blank" rel="noopener noreferrer" class="gh-repo">{{ scope.row.full_name }}</a>
+                      <div class="gh-desc">{{ scope.row.description || '无描述' }}</div>
+                      <div class="muted" v-if="scope.row.topics && scope.row.topics.length">
+                        {{ scope.row.topics.slice(0, 5).join(' · ') }}
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="Star" width="100">
+                    <template #default="scope"><b>{{ scope.row.stars }}</b></template>
+                  </el-table-column>
+                  <el-table-column label="增长" width="110">
+                    <template #default="scope">
+                      <span v-if="scope.row.gain === null || scope.row.gain === undefined" class="muted">-</span>
+                      <span v-else class="gain-up">+{{ scope.row.gain }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="language" label="语言" width="110"></el-table-column>
+                  <el-table-column label="操作" width="110" fixed="right">
+                    <template #default="scope">
+                      <el-button link type="primary" size="small" :loading="pillarLoading" @click="generatePillarFromRepo(scope.row)">写推荐帖</el-button>
+                    </template>
+                  </el-table-column>
+                  <template #empty>
+                    <el-empty description="没有候选，先到 GitHub 榜采集一次" :image-size="70"></el-empty>
+                  </template>
+                </el-table>
+              </div>
+            </div>
+
+            <!-- 政策 / 资源 -->
+            <div v-else>
+              <div class="panel">
+                <div class="panel-title">手动贴一条素材</div>
+                <div class="muted" style="margin-bottom: 10px">
+                  {{ pillarKind === 'policy'
+                    ? '政策类新闻源少，贴原文最稳：把新闻正文整段粘进来，细节越全，解读越准。'
+                    : '把资源名称、配置、额度、领取方式贴进来。有数字就写数字，别自己补。' }}
+                </div>
+                <div style="display: grid; gap: 8px">
+                  <el-input v-model="pillarRaw.title" placeholder="标题，例如：美国国会提案要求开源模型下载实名"></el-input>
+                  <el-input v-model="pillarRaw.url" placeholder="原文链接（可选）"></el-input>
+                  <el-input
+                    v-model="pillarRaw.text"
+                    type="textarea"
+                    :rows="6"
+                    :placeholder="pillarKind === 'policy'
+                      ? '粘贴新闻正文。谁发的、什么时候、管什么、罚多少、什么时候生效，能粘多少粘多少。'
+                      : '粘贴资源说明。免费额度多少、要不要绑卡、支持哪些地区、怎么领、有没有期限。'"
+                  ></el-input>
+                </div>
+                <div class="card-actions" style="margin-top: 10px">
+                  <el-button type="primary" :loading="pillarLoading" @click="generatePillarRaw">
+                    {{ pillarLoading ? '在写…' : '生成帖子' }}
+                  </el-button>
+                  <span class="muted">走模型，一次几秒</span>
+                </div>
+              </div>
+
+              <div class="toolbar">
+                <div class="toolbar-left">
+                  <el-input
+                    v-model="pillarFeedQuery"
+                    placeholder="在候选里搜关键词"
+                    clearable
+                    style="width: 240px"
+                    @keyup.enter="loadPillarFeed"
+                    @clear="loadPillarFeed"
+                  ></el-input>
+                  <el-button @click="loadPillarFeed">查询</el-button>
+                </div>
+                <div class="toolbar-meta">候选 {{ pillarFeed.length }} 条</div>
+              </div>
+
+              <div class="panel" v-loading="loading.pillars">
+                <el-table :data="pillarFeed">
+                  <el-table-column label="标题" min-width="420">
+                    <template #default="scope">
+                      <a v-if="scope.row.url" :href="scope.row.url" target="_blank" rel="noopener noreferrer" class="gh-repo">{{ scope.row.title }}</a>
+                      <span v-else>{{ scope.row.title }}</span>
+                      <div class="gh-desc">{{ scope.row.summary }}</div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="source_name" label="来源" width="130"></el-table-column>
+                  <el-table-column label="发布" width="170">
+                    <template #default="scope">{{ fmt(scope.row.published_at) }}</template>
+                  </el-table-column>
+                  <el-table-column label="匹配" width="80">
+                    <template #default="scope"><span class="muted">{{ scope.row.match_score }}</span></template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="100" fixed="right">
+                    <template #default="scope">
+                      <el-button link type="primary" size="small" :loading="pillarLoading" @click="generatePillarFromItem(scope.row)">写帖</el-button>
+                    </template>
+                  </el-table-column>
+                  <template #empty>
+                    <el-empty description="候选里没有合适的，直接用上面的手动输入" :image-size="70"></el-empty>
+                  </template>
+                </el-table>
+                <div class="muted" style="margin-top: 10px" v-if="pillarKind === 'policy'">
+                  候选是按「标题必须出现政策类强信号词」筛的，命中少是正常的——现有内容源以科技媒体为主，政策新闻本来就少。
+                </div>
+              </div>
+            </div>
+
+            <!-- 生成结果 -->
+            <div class="panel" v-if="pillarResult">
+              <div class="section-head">
+                <div class="panel-title" style="margin: 0">
+                  {{ pillarResult.title }}
+                  <el-tag size="small" style="margin-left: 8px">{{ pillarResult.label }}</el-tag>
+                  <el-tag size="small" type="info" style="margin-left: 4px">{{ pillarResult.goal_label }}</el-tag>
+                </div>
+                <div>
+                  <el-button size="small" type="primary" :loading="pillarSaving" @click="savePillarDraft">存入草稿</el-button>
+                  <el-button size="small" v-if="pillarSavedId" plain @click="gotoPillarDraft">去审核</el-button>
+                  <el-button size="small" plain @click="copyText(pillarResult.post)">复制正文</el-button>
+                </div>
+              </div>
+
+              <el-alert
+                v-if="!pillarResult.worth_posting"
+                type="warning"
+                :closable="false"
+                show-icon
+                style="margin-bottom: 10px"
+                :title="'这条不建议发：' + (pillarResult.reason || '素材不够支撑一条帖子')"
+              ></el-alert>
+
+              <p class="zh-block">{{ pillarResult.post }}</p>
+              <div class="muted" style="margin-top: 6px">
+                {{ pillarResult.weight }} 权重 · 中文按 X 权重算，普通账号 280 上限
+              </div>
+
+              <div class="section" v-if="pillarResult.points && pillarResult.points.length">
+                <div class="section-title">要点</div>
+                <ul class="bullet-list">
+                  <li v-for="(p, i) in pillarResult.points" :key="'pp' + i">{{ p }}</li>
+                </ul>
+              </div>
+
+              <div class="section" v-if="pillarResult.caveats && pillarResult.caveats.length">
+                <div class="section-title">发布前确认</div>
+                <ul class="bullet-list">
+                  <li v-for="(c, i) in pillarResult.caveats" :key="'pc' + i">{{ c }}</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- 热点榜：中文平台热榜 + X 趋势 + 关键词监控 + 通道自检 -->
+          <div v-if="page === 'hot'">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-button type="primary" :loading="hotRefreshing" @click="refreshHot">
+                  {{ hotRefreshing ? '在抓…' : '抓一次' }}
+                </el-button>
+                <el-checkbox v-model="hotOnlyAi" @change="loadHot">只看 AI / 科技</el-checkbox>
+                <el-checkbox v-model="hotOnlyRelevant" @change="loadHot">只看跟我相关</el-checkbox>
+                <el-radio-group v-model="hotSort" size="small" @change="loadHot">
+                  <el-radio-button value="rank">榜序</el-radio-button>
+                  <el-radio-button value="momentum">势能</el-radio-button>
+                  <el-radio-button value="relevance">相关度</el-radio-button>
+                </el-radio-group>
+              </div>
+              <div class="toolbar-meta">{{ hotMeta }}</div>
+            </div>
+
+            <div class="panel" v-loading="loading.hot">
+              <div class="hot-tabs">
+                <button
+                  v-for="p in hotBoards"
+                  :key="p.key"
+                  class="hot-tab"
+                  :class="{ active: p.key === hotPlatform, dead: p.ok === false }"
+                  @click="hotPlatform = p.key"
+                >
+                  {{ p.label }}
+                  <span class="hot-tab-count">{{ p.items.length }}</span>
+                  <span class="hot-tab-ai" v-if="p.ai_count">AI {{ p.ai_count }}</span>
+                  <span class="hot-tab-agg" v-if="p.virtual">6 榜聚合</span>
+                </button>
+              </div>
+
+              <div class="hot-radar" v-if="currentHotRadar">
+                <span class="hot-radar-item blast">核爆 {{ currentHotRadar.tiers.blast }}</span>
+                <span class="hot-radar-item rising">在冲 {{ currentHotRadar.tiers.rising }}</span>
+                <span class="hot-radar-item steady">平稳 {{ currentHotRadar.tiers.steady }}</span>
+                <span class="hot-radar-item falling">退烧 {{ currentHotRadar.tiers.falling }}</span>
+                <span class="hot-radar-item mine">跟我相关 {{ currentHotRadar.relevant }}</span>
+                <span class="muted">势能 = 名次爬升 40 + 当前位次 25 + 在榜持久 15 + 热度增速 10 + 多榜共振 10</span>
+              </div>
+
+              <el-table :data="currentHotItems" style="margin-top: 10px">
+                <el-table-column label="#" width="62">
+                  <template #default="scope">
+                    <span class="hot-rank" :class="{ top: scope.row.rank <= 3 }">{{ scope.row.rank }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="标题" min-width="420">
+                  <template #default="scope">
+                    <a v-if="scope.row.url" :href="scope.row.url" target="_blank" rel="noopener noreferrer" class="gh-repo">{{ scope.row.title }}</a>
+                    <span v-else>{{ scope.row.title }}</span>
+                    <el-tag v-if="scope.row.ai" size="small" type="success" style="margin-left: 6px">AI</el-tag>
+                    <el-tag v-if="scope.row.is_new" size="small" type="warning" style="margin-left: 6px">新上榜</el-tag>
+                    <el-tag v-if="scope.row.status === 'used'" size="small" type="info" style="margin-left: 6px">已转素材</el-tag>
+                    <span v-if="scope.row.heat" class="muted" style="margin-left: 8px">{{ scope.row.heat }}</span>
+                    <div v-if="scope.row.sources && scope.row.sources.length > 1" class="hot-sources">
+                      <span v-for="s in scope.row.sources" :key="s.platform">{{ s.platform_label }} #{{ s.rank }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="势能" width="150">
+                  <template #default="scope">
+                    <el-tooltip v-if="scope.row.momentum" :content="hotMomentumTip(scope.row)" placement="top">
+                      <span class="hot-mom" :class="scope.row.momentum.tier">
+                        <span class="hot-mom-arrow">{{ scope.row.momentum.arrow }}</span>
+                        <span>{{ hotMomentumText(scope.row) }}</span>
+                      </span>
+                    </el-tooltip>
+                    <span v-else class="muted">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="相关" width="92">
+                  <template #default="scope">
+                    <el-tooltip :content="hotRelevanceTip(scope.row)" placement="top">
+                      <span class="hot-rel" :class="{ hit: scope.row.relevant }">{{ scope.row.relevance || 0 }}</span>
+                    </el-tooltip>
+                  </template>
+                </el-table-column>
+                <el-table-column label="在榜" width="86">
+                  <template #default="scope">
+                    <span class="muted">{{ scope.row.seen_count }} 次</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="176" fixed="right">
+                  <template #default="scope">
+                    <el-dropdown trigger="click" @command="hotToPillar(scope.row, $event)">
+                      <el-button link type="primary" size="small">转选题</el-button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="policy">写成政策解读</el-dropdown-item>
+                          <el-dropdown-item command="resource">写成资源分享</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                    <el-button link size="small" @click="ignoreHot(scope.row)">忽略</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="这个榜还没数据，点右上角抓一次" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+
+              <div class="muted" style="margin-top: 10px" v-if="hotStaleNote">{{ hotStaleNote }}</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-title">关键词监控</div>
+              <div class="muted" style="margin-bottom: 10px">
+                每次抓榜都会把这些词在标题里过一遍，命中的条目直接列出来。热点是别人的时间线，关键词才是你自己的选题线。
+              </div>
+              <div class="toolbar-left" style="margin-bottom: 10px">
+                <el-input
+                  v-model="hotWatchInput"
+                  placeholder="加一个关键词，例如 大模型"
+                  style="width: 240px"
+                  @keyup.enter="addHotWatch"
+                ></el-input>
+                <el-button :loading="hotWatchSaving" @click="addHotWatch">添加</el-button>
+              </div>
+
+              <div v-if="!hotWatch.length" class="muted">还没有关键词。加两三个你真正在追的方向就行，不用多。</div>
+              <div v-for="k in hotWatch" :key="k.id" class="watch-block">
+                <div class="watch-head">
+                  <b>{{ k.keyword }}</b>
+                  <el-tag size="small" :type="k.hit_count ? 'danger' : 'info'">{{ k.hit_count }} 条命中</el-tag>
+                  <el-button link size="small" @click="toggleHotWatch(k)">{{ k.enabled ? '暂停' : '启用' }}</el-button>
+                  <el-button link size="small" type="danger" @click="removeHotWatch(k)">删除</el-button>
+                </div>
+                <div v-if="k.hits.length" class="watch-hits">
+                  <div v-for="h in k.hits" :key="h.id" class="watch-hit">
+                    <span class="muted">{{ h.platform_label }} #{{ h.rank }}</span>
+                    <a :href="h.url" target="_blank" rel="noopener noreferrer">{{ h.title }}</a>
+                  </div>
+                </div>
+                <div v-else class="muted" style="margin-left: 2px">当前榜单里没有命中</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="section-head">
+                <div class="panel-title" style="margin: 0">通道自检</div>
+                <div>
+                  <el-select v-model="hotStatusKind" size="small" style="width: 120px">
+                    <el-option label="全部" value="all"></el-option>
+                    <el-option label="热榜" value="hot"></el-option>
+                    <el-option label="内容源" value="source"></el-option>
+                    <el-option label="内部" value="internal"></el-option>
+                  </el-select>
+                </div>
+              </div>
+              <div class="muted" style="margin: 6px 0 10px">
+                每次抓取都会记成败和耗时。红色那些就是已经死掉的源，别再指望它给你选题了。
+              </div>
+              <el-table :data="hotStatusRows">
+                <el-table-column label="状态" width="80">
+                  <template #default="scope">
+                    <el-tag size="small" :type="scope.row.ok ? 'success' : 'danger'">{{ scope.row.ok ? '正常' : '异常' }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="label" label="通道" min-width="180"></el-table-column>
+                <el-table-column label="类型" width="90">
+                  <template #default="scope"><span class="muted">{{ hotKindLabel(scope.row.kind) }}</span></template>
+                </el-table-column>
+                <el-table-column label="条数" width="80">
+                  <template #default="scope"><span class="muted">{{ scope.row.item_count || '-' }}</span></template>
+                </el-table-column>
+                <el-table-column label="耗时" width="90">
+                  <template #default="scope"><span class="muted">{{ scope.row.latency_ms ? scope.row.latency_ms + ' ms' : '-' }}</span></template>
+                </el-table-column>
+                <el-table-column label="说明" min-width="240">
+                  <template #default="scope"><span :class="scope.row.ok ? 'muted' : 'gh-gain-down'">{{ scope.row.message || '-' }}</span></template>
+                </el-table-column>
+                <el-table-column label="检查时间" width="170">
+                  <template #default="scope"><span class="muted">{{ fmt(scope.row.checked_at) }}</span></template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </div>
+
+            <el-drawer v-model="detailVisible" title="内容详情" size="660px">
+              <div v-loading="detailLoading">
+                <template v-if="itemDetail">
+                  <h2 class="detail-title">{{ itemDetail.title }}</h2>
+                  <div class="zh-block" v-if="itemDetail.title_zh">{{ itemDetail.title_zh }}</div>
+                  <div class="meta-row">
+                    <el-tag :type="statusType(itemDetail.status)" size="small">{{ statusText(itemDetail.status) }}</el-tag>
+                    <span>来源：{{ itemDetail.source_name || '-' }}</span>
+                    <span>评分：<b>{{ itemDetail.score }}</b></span>
+                    <span>分析模式：{{ itemDetail.analysis_mode || '-' }}</span>
+                    <span>发布：{{ fmt(itemDetail.published_at) }}</span>
+                  </div>
+
+                  <div class="detail-actions">
+                    <el-button size="small" type="primary" plain :loading="translating" @click="translateDetail">
+                      {{ translating ? '翻译中…' : '翻译成中文' }}
+                    </el-button>
+                    <span class="muted">免费通道，不消耗模型额度</span>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">摘要</div>
+                    <p class="prewrap">{{ itemDetail.summary || '暂无摘要' }}</p>
+                    <p class="zh-block" v-if="itemDetail.summary_zh">{{ itemDetail.summary_zh }}</p>
+                  </div>
+
+                  <div class="section" v-if="isXItem">
+                    <div class="section-title">原帖互动</div>
+                    <div class="score-grid">
+                      <div class="score-item"><span>点赞</span><b>{{ xMetrics.like_count || 0 }}</b></div>
+                      <div class="score-item"><span>转发</span><b>{{ xMetrics.retweet_count || 0 }}</b></div>
+                      <div class="score-item"><span>回复</span><b>{{ xMetrics.reply_count || 0 }}</b></div>
+                      <div class="score-item"><span>引用</span><b>{{ xMetrics.quote_count || 0 }}</b></div>
+                    </div>
+                    <div class="muted" style="margin-top: 10px">
+                      该内容来自 X，发布时会以引用原帖（quote）的方式发出，正文只写你的评论。
+                    </div>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">评分子项</div>
+                    <div class="score-grid" v-if="scoreItems.length">
+                      <div class="score-item" v-for="s in scoreItems" :key="s.key">
+                        <span>{{ s.label }}</span><b>{{ s.value }}</b>
+                      </div>
+                    </div>
+                    <span v-else class="muted">尚未评分</span>
+                    <div v-if="detailWhy" style="margin-top: 12px">
+                      <div class="section-title">为什么值得写</div>
+                      <p class="prewrap">{{ detailWhy }}</p>
+                    </div>
+                    <div v-if="detailTopics.length" style="margin-top: 12px">
+                      <div class="section-title">主题</div>
+                      <el-tag v-for="t in detailTopics" :key="t" class="tag-gap" size="small">{{ t }}</el-tag>
+                    </div>
+                    <div v-if="detailFormat" style="margin-top: 12px" class="muted">推荐格式：{{ detailFormat }}</div>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">关键事实</div>
+                    <ul class="bullet-list" v-if="detailFacts.length">
+                      <li v-for="(f, i) in detailFacts" :key="i">{{ f }}</li>
+                    </ul>
+                    <span v-else class="muted">无</span>
+                  </div>
+
+                  <div class="section" v-if="detailProblem || detailAudienceFit || detailReaderValue">
+                    <div class="section-title">内容价值</div>
+                    <p v-if="detailProblem"><b>解决什么问题：</b>{{ detailProblem }}</p>
+                    <p v-if="detailAudienceFit"><b>适合谁：</b>{{ detailAudienceFit }}</p>
+                    <p v-if="detailReaderValue"><b>读者能拿走什么：</b>{{ detailReaderValue }}</p>
+                  </div>
+
+                  <div class="section" v-if="itemDetail.business_signal">
+                    <div class="section-title">需求线索</div>
+                    <div class="meta-row">
+                      <el-tag type="warning" size="small">{{ leadTypeLabel(itemDetail.business_type) }}</el-tag>
+                      <span>信号强度 {{ itemDetail.business_signal }}</span>
+                    </div>
+                    <p class="prewrap" v-if="itemDetail.business_need">{{ itemDetail.business_need }}</p>
+                  </div>
+
+                  <div class="section" v-if="detailLimitations.length">
+                    <div class="section-title">来源局限</div>
+                    <ul class="bullet-list">
+                      <li v-for="(l, i) in detailLimitations" :key="i">{{ l }}</li>
+                    </ul>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">原文链接</div>
+                    <a v-if="itemDetail.canonical_url" :href="itemDetail.canonical_url" target="_blank" rel="noopener noreferrer">{{ itemDetail.canonical_url }}</a>
+                    <span v-else class="muted">无</span>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-head">
+                      <div class="section-title">实测记录</div>
+                      <el-button size="small" @click="testFormVisible = !testFormVisible">{{ testFormVisible ? '收起表单' : '新增实测记录' }}</el-button>
+                    </div>
+
+                    <div class="test-form" v-if="testFormVisible">
+                      <el-form :model="testForm" label-width="96px">
+                        <div class="form-grid">
+                          <el-form-item label="工具名称">
+                            <el-input v-model="testForm.tool_name" placeholder="例如 Cursor"></el-input>
+                          </el-form-item>
+                          <el-form-item label="上手分钟">
+                            <el-input-number v-model="testForm.setup_minutes" :min="0" style="width: 100%"></el-input-number>
+                          </el-form-item>
+                          <el-form-item label="输出质量">
+                            <el-input-number v-model="testForm.output_quality" :min="0" :max="100" style="width: 100%"></el-input-number>
+                          </el-form-item>
+                          <el-form-item label="成本">
+                            <el-input v-model="testForm.cost" placeholder="例如 每月 20 美元"></el-input>
+                          </el-form-item>
+                        </div>
+                        <el-form-item label="测试任务">
+                          <el-input v-model="testForm.task" type="textarea" :rows="2" placeholder="用它做了什么"></el-input>
+                        </el-form-item>
+                        <el-form-item label="使用步骤">
+                          <el-input v-model="testForm.steps" type="textarea" :rows="3" placeholder="关键步骤，一行一步"></el-input>
+                        </el-form-item>
+                        <el-form-item label="失败模式">
+                          <el-input v-model="testForm.failure_modes" type="textarea" :rows="2" placeholder="哪些场景会失败"></el-input>
+                        </el-form-item>
+                        <el-form-item label="结论">
+                          <el-input v-model="testForm.verdict" type="textarea" :rows="2" placeholder="是否推荐，适合谁"></el-input>
+                        </el-form-item>
+                        <el-form-item>
+                          <el-button type="primary" size="small" :loading="testSaving" @click="saveTestRecord">保存记录</el-button>
+                        </el-form-item>
+                      </el-form>
+                    </div>
+
+                    <el-empty v-if="!itemDetail.test_records || !itemDetail.test_records.length" description="暂无实测记录" :image-size="60"></el-empty>
+                    <div class="test-card" v-for="r in itemDetail.test_records" :key="r.id">
+                      <div class="test-head">
+                        <b>{{ r.tool_name || '未命名工具' }}</b>
+                        <span class="muted">{{ fmt(r.created_at) }}</span>
+                        <el-button link type="danger" size="small" @click="deleteTestRecord(r)">删除</el-button>
+                      </div>
+                      <div>任务：{{ r.task || '-' }}</div>
+                      <div>上手时间：{{ r.setup_minutes }} 分钟 · 输出质量：{{ r.output_quality }}</div>
+                      <div>成本：{{ r.cost || '-' }}</div>
+                      <div>结论：{{ r.verdict || '-' }}</div>
+                      <div v-if="r.failure_modes">失败模式：{{ r.failure_modes }}</div>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </el-drawer>
+
+            <!-- 生成草稿弹窗 -->
+            <el-dialog v-model="importXVisible" title="导入 X 帖子" width="540px">
+              <div class="muted" style="margin-bottom: 10px">
+                粘贴帖子链接，系统会读取原帖和互动数据，生成引用评论草稿。每次导入消耗 1 次 X 读取额度。
+              </div>
+              <el-input
+                v-model="importXUrl"
+                placeholder="https://x.com/user/status/1234567890"
+                clearable
+                @keyup.enter="importX"
+              ></el-input>
+              <template #footer>
+                <el-button @click="importXVisible = false">取消</el-button>
+                <el-button type="primary" :loading="importingX" @click="importX">导入</el-button>
+              </template>
+            </el-dialog>
+
+            <el-dialog v-model="generateVisible" title="生成草稿" width="540px">
+              <div class="recommend-box" v-if="recommendLoading || generateRecommendation">
+                <div class="recommend-head">
+                  <span class="recommend-title">AI 推荐组合</span>
+                  <el-tag
+                    v-if="generateRecommendation"
+                    size="small"
+                    :type="generateRecommendation.discussion_score >= 70 ? 'danger' : 'warning'"
+                  >讨论潜力 {{ generateRecommendation.discussion_score }}</el-tag>
+                  <el-button link type="primary" size="small" :loading="recommendLoading" @click="fetchRecommendation(true)">重新推荐</el-button>
+                </div>
+                <div class="muted" v-if="recommendLoading">正在分析素材，推荐更容易引发讨论的组合…</div>
+                <template v-else>
+                  <div class="recommend-picks">
+                    <span>角度：{{ angleLabel(generateRecommendation.angle) }}</span>
+                    <span>格式：{{ postTypeLabel(generateRecommendation.post_type) }}</span>
+                    <span>口吻：{{ generateRecommendation.style_name || '不套用' }}</span>
+                  </div>
+                  <div class="recommend-reason" v-if="generateRecommendation.reason">理由：{{ generateRecommendation.reason }}</div>
+                  <div class="recommend-hook" v-if="generateRecommendation.debate_hook">讨论钩子：{{ generateRecommendation.debate_hook }}</div>
+                  <div class="recommend-reason" v-if="generateRecommendation.suggested_question">可以这样问：{{ generateRecommendation.suggested_question }}</div>
+                  <div class="muted recommend-tip">已自动填入下方，可手动调整后再生成。</div>
+                </template>
+              </div>
+
+              <el-form :model="generateForm" label-width="90px">
+                <el-form-item label="写作角度">
+                  <el-select v-model="generateForm.angle" style="width: 100%">
+                    <el-option v-for="a in angles" :key="a.value" :label="a.label" :value="a.value"></el-option>
+                  </el-select>
+                  <div class="muted field-hint">{{ angleDesc(generateForm.angle) }}</div>
+                </el-form-item>
+                <el-form-item label="内容格式">
+                  <el-select v-model="generateForm.post_type" style="width: 100%">
+                    <el-option v-for="p in postTypes" :key="p.value" :label="p.label" :value="p.value"></el-option>
+                  </el-select>
+                  <div class="muted" style="font-size: 12px; line-height: 1.6; margin-top: 4px">{{ generateFormatDesc }}</div>
+                </el-form-item>
+                <el-form-item label="输出语言">
+                  <el-radio-group v-model="generateForm.language">
+                    <el-radio-button value="en">英文</el-radio-button>
+                    <el-radio-button value="zh">中文</el-radio-button>
+                  </el-radio-group>
+                </el-form-item>
+                <el-form-item label="写作口吻">
+                  <el-select v-model="generateForm.style_id" clearable placeholder="可选，套用文风库里的模板" style="width: 100%">
+                    <el-option v-for="s in enabledStyles" :key="s.id" :label="s.name" :value="s.id"></el-option>
+                  </el-select>
+                  <div class="muted field-hint">只影响语气、结构、emoji 习惯，事实仍来自素材；不选则用中性口吻。</div>
+                  <div class="muted field-hint" v-if="generateForm.style_id">{{ generateStyleDesc }}</div>
+                </el-form-item>
+                <el-form-item label="实测记录">
+                  <el-select v-model="generateForm.test_record_id" clearable placeholder="可选，绑定一条实测记录" style="width: 100%">
+                    <el-option v-for="r in generateRecords" :key="r.id" :label="recordLabel(r)" :value="r.id"></el-option>
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="经验素材">
+                  <el-select v-model="generateForm.experience_ids" multiple filterable placeholder="可选，仅在需要引用项目经验时选择" style="width: 100%">
+                    <el-option v-for="e in experiences" :key="e.id" :label="e.title" :value="e.id"></el-option>
+                  </el-select>
+                </el-form-item>
+              </el-form>
+              <div class="muted" v-if="isXItem" style="margin-bottom: 8px">该内容来自 X，发布时会引用原帖，正文只写你的评论。</div>
+              <div class="muted">生成会调用模型，可能需要几十秒。草稿会保留一个观点占位符，等你填入自己的看法。</div>
+              <template #footer>
+                <el-button @click="generateVisible = false">取消</el-button>
+                <el-button type="primary" :loading="generateLoading" @click="submitGenerate">生成草稿</el-button>
+              </template>
+            </el-dialog>
+
+          <!-- 草稿审核 -->
+          <div v-if="page === 'drafts'" v-loading="loading.drafts">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-select v-model="draftStatus" placeholder="全部状态" style="width: 150px" @change="loadDrafts">
+                  <el-option label="全部状态" value=""></el-option>
+                  <el-option label="待审核" value="pending_review"></el-option>
+                  <el-option label="已通过" value="approved"></el-option>
+                  <el-option label="已发布" value="published"></el-option>
+                  <el-option label="已驳回" value="rejected"></el-option>
+                </el-select>
+              </div>
+              <div class="toolbar-meta">共 {{ drafts.length }} 条</div>
+            </div>
+
+            <div class="panel">
+              <el-table :data="drafts">
+                <el-table-column prop="id" label="ID" width="70"></el-table-column>
+                <el-table-column label="关联内容" min-width="240">
+                  <template #default="scope">
+                    <button v-if="scope.row.item_id" type="button" class="link-btn" @click="openRelatedItem(scope.row)">
+                      {{ scope.row.item_title || '查看关联内容' }}
+                    </button>
+                    <span v-else class="muted">未命名草稿</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="内容预览" min-width="260">
+                  <template #default="scope">
+                    <button type="button" class="link-btn" @click="openDraft(scope.row)">{{ preview(scope.row.content, 60) }}</button>
+                  </template>
+                </el-table-column>
+                <el-table-column label="角度" width="120">
+                  <template #default="scope">{{ angleLabel(scope.row.angle) }}</template>
+                </el-table-column>
+                <el-table-column label="格式" width="100">
+                  <template #default="scope">{{ postTypeLabel(scope.row.post_type) }}</template>
+                </el-table-column>
+                <el-table-column label="状态" width="100">
+                  <template #default="scope">
+                    <el-tag :type="statusType(scope.row.quality_status)" size="small">{{ statusText(scope.row.quality_status) }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="计划发布" width="170">
+                  <template #default="scope">{{ fmt(scope.row.scheduled_at) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="110" fixed="right">
+                  <template #default="scope">
+                    <el-button link type="primary" size="small" @click="openDraft(scope.row)">审核</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="暂无草稿" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+            </div>
+
+            <!-- 草稿编辑抽屉 -->
+            <el-drawer v-model="draftDrawer" title="草稿审核" size="720px">
+              <div v-loading="draftLoading">
+                <template v-if="draftDetail">
+                  <h2 class="detail-title">{{ draftDetail.item_title || '未命名草稿' }}</h2>
+                  <div class="meta-row">
+                    <el-tag :type="statusType(draftDetail.quality_status)" size="small">{{ statusText(draftDetail.quality_status) }}</el-tag>
+                    <el-tag v-if="draftDetail.task_status" :type="statusType(draftDetail.task_status)" size="small">任务：{{ statusText(draftDetail.task_status) }}</el-tag>
+                    <span>角度：{{ angleLabel(draftDetail.angle) }}</span>
+                    <span>格式：{{ postTypeLabel(draftDetail.post_type) }}</span>
+                    <span>语言：{{ draftDetail.language === 'zh' ? '中文' : '英文' }}</span>
+                    <span v-if="draftDetail.style_name">文风：{{ draftDetail.style_name }}</span>
+                    <span>模型：{{ draftDetail.model_name || '-' }}</span>
+                  </div>
+                  <div style="margin-bottom: 12px" v-if="draftDetail.item_id">
+                    <el-button link type="primary" size="small" @click="openRelatedItem({ item_id: draftDetail.item_id })">查看关联内容详情</el-button>
+                  </div>
+
+                  <div class="section" v-if="draftDetail.risk_flags && draftDetail.risk_flags.length">
+                    <div class="section-title">风险提示</div>
+                    <el-tag v-for="f in draftDetail.risk_flags" :key="f" type="danger" class="tag-gap">{{ f }}</el-tag>
+                  </div>
+
+                  <div class="section" v-if="draftDetail.suggested_takes && draftDetail.suggested_takes.length">
+                    <div class="section-title">观点建议（点击填入，再改成你自己的表达）</div>
+                    <div class="take-item" v-for="(take, i) in draftDetail.suggested_takes" :key="i">
+                      <span class="take-text">{{ take }}</span>
+                      <el-button size="small" type="primary" plain @click="applyTake(take)">填入</el-button>
+                    </div>
+                  </div>
+
+                  <div class="section" v-if="draftHasPlaceholder">
+                    <el-alert
+                      type="warning"
+                      :closable="false"
+                      show-icon
+                      title="正文仍有观点占位符，通过审核前必须替换成你自己的观点"
+                    ></el-alert>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">调整参数并重新生成</div>
+                    <div class="regen-grid">
+                      <el-select v-model="regenForm.angle" style="width: 100%">
+                        <el-option v-for="a in angles" :key="a.value" :label="a.label" :value="a.value"></el-option>
+                      </el-select>
+                      <el-select v-model="regenForm.post_type" style="width: 100%">
+                        <el-option v-for="p in postTypes" :key="p.value" :label="p.label" :value="p.value"></el-option>
+                      </el-select>
+                      <el-select v-model="regenForm.style_id" clearable placeholder="写作口吻（可选）" style="width: 100%">
+                        <el-option v-for="s in enabledStyles" :key="s.id" :label="s.name" :value="s.id"></el-option>
+                      </el-select>
+                      <el-radio-group v-model="regenForm.language">
+                        <el-radio-button value="en">英文</el-radio-button>
+                        <el-radio-button value="zh">中文</el-radio-button>
+                      </el-radio-group>
+                    </div>
+                    <div class="muted regen-hint">
+                      <div>角度：{{ angleDesc(regenForm.angle) }}</div>
+                      <div>格式：{{ postTypeDesc(regenForm.post_type) }}</div>
+                      <div>口吻：{{ styleDesc(regenForm.style_id) }}</div>
+                    </div>
+                    <div class="regen-actions">
+                      <el-button type="primary" plain :loading="regenLoading" @click="regenerateDraft">重新生成正文</el-button>
+                      <span class="muted">会覆盖当前正文和分段，未保存的修改会丢失。</span>
+                    </div>
+                  </div>
+
+                  <div class="section" v-if="draftIsThread">
+                    <div class="section-head">
+                      <div class="section-title">正文分段</div>
+                      <el-button size="small" @click="addThreadPart">新增分段</el-button>
+                    </div>
+                    <div class="part-block" v-for="(part, index) in draftForm.thread_parts" :key="index">
+                      <div class="part-head">
+                        <span>第 {{ index + 1 }} 段</span>
+                        <el-button link type="danger" size="small" @click="removeThreadPart(index)">删除本段</el-button>
+                      </div>
+                      <el-input v-model="draftForm.thread_parts[index]" type="textarea" :rows="4" placeholder="本段内容"></el-input>
+                      <div class="char-count">{{ (part || '').length }} 字</div>
+                    </div>
+                    <div class="char-count">合计 {{ draftChars }} 字</div>
+                  </div>
+
+                  <div class="section" v-else>
+                    <div class="section-title">正文</div>
+                    <el-input v-model="draftForm.content" type="textarea" :rows="12" placeholder="草稿正文"></el-input>
+                    <div class="char-count">{{ draftChars }} 字</div>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-head">
+                      <div class="section-title">最终发布内容（网页发布，不消耗 API）</div>
+                      <el-button size="small" @click="copyAllParts">复制全部</el-button>
+                    </div>
+                    <el-input :model-value="draftFinalText" type="textarea" :rows="14" readonly></el-input>
+                    <div class="char-count" :class="{ 'over-limit': draftOverParts }">
+                      {{ draftIsThread ? '共 ' + draftFinalParts.length + ' 段' : '单条' }} · X 权重 {{ xLength(draftFinalText) }}
+                      <template v-if="draftOverParts"> · 有 {{ draftOverParts }} 段超过 280</template>
+                    </div>
+                    <div class="post-actions">
+                      <el-button size="small" plain @click="copyDraftText(draftFinalText)">复制正文</el-button>
+                      <el-button size="small" type="primary" @click="openXPost(draftFinalText, draftIsThread)">{{ draftIsThread ? '在 X 打开发布（全文）' : '在 X 打开发布' }}</el-button>
+                    </div>
+                    <div class="muted" style="margin-top: 6px">
+                      整篇内容会一起填入 X 发帖框。线程请在 X 里按段拆分：先发第 1 段，再在第 1 条下面回复后续段落。
+                    </div>
+                    <div class="muted" v-if="draftIsQuote" style="margin-top: 6px">
+                      这条来自 X 原帖：可先
+                      <a :href="draftDetail.source_url" target="_blank" rel="noopener noreferrer">打开原帖</a>
+                      选择「引用」，再把复制的内容粘贴进去。
+                    </div>
+                    <el-alert
+                      v-if="draftHasPlaceholder"
+                      style="margin-top: 10px"
+                      type="warning"
+                      :closable="false"
+                      show-icon
+                      title="正文仍有观点占位符，去 X 发布前请先替换"
+                    ></el-alert>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">审核备注</div>
+                    <el-input v-model="draftForm.reviewer_note" type="textarea" :rows="2" placeholder="可选，记录修改意见"></el-input>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">事实性陈述</div>
+                    <div class="claim-box">
+                      <ul v-if="draftDetail.factual_claims && draftDetail.factual_claims.length">
+                        <li v-for="(c, i) in draftDetail.factual_claims" :key="i">{{ c }}</li>
+                      </ul>
+                      <span v-else class="muted">无</span>
+                    </div>
+                    <div class="section-title">个人陈述</div>
+                    <div class="claim-box">
+                      <ul v-if="draftDetail.personal_claims && draftDetail.personal_claims.length">
+                        <li v-for="(c, i) in draftDetail.personal_claims" :key="i">{{ c }}</li>
+                      </ul>
+                      <span v-else class="muted">无</span>
+                    </div>
+                  </div>
+
+                  <div class="draft-source" v-if="draftDetail.source_url">
+                    来源链接：<a :href="draftDetail.source_url" target="_blank" rel="noopener noreferrer">{{ draftDetail.source_url }}</a>
+                  </div>
+
+                  <div class="section">
+                    <div class="section-title">计划发布</div>
+                    <div class="schedule-row">
+                      <el-date-picker v-model="scheduleAt" type="datetime" placeholder="选择发布时间" style="width: 240px"></el-date-picker>
+                      <el-button type="primary" :disabled="draftDetail.quality_status !== 'approved'" @click="scheduleDraft">排期</el-button>
+                      <span class="muted" v-if="draftDetail.scheduled_at">当前计划：{{ fmt(draftDetail.scheduled_at) }}</span>
+                    </div>
+                    <div class="muted" style="margin-top: 8px">草稿需先通过审核才能排期。目前不使用 X API，可以忽略排期，直接用上方「在 X 打开发布」手动发布。</div>
+                  </div>
+
+                  <div class="drawer-actions">
+                    <el-button type="primary" :loading="draftSaving" @click="saveDraft(false)">保存</el-button>
+                    <el-button type="success" @click="approveDraft">通过</el-button>
+                    <el-button type="warning" @click="rejectDraft">驳回</el-button>
+                    <el-button type="danger" plain @click="deleteDraft">删除</el-button>
+                  </div>
+                </template>
+              </div>
+            </el-drawer>
+          </div>
+
+          <!-- 发布日历 -->
+          <div v-if="page === 'tasks'" v-loading="loading.tasks">
+            <div class="toolbar">
+              <div class="toolbar-title">发布日历</div>
+              <el-button @click="loadTasks">刷新</el-button>
+            </div>
+
+            <div v-if="taskGroups.length">
+              <div class="day-group" v-for="g in taskGroups" :key="g.date">
+                <div class="day-head">
+                  <span class="day-date">{{ g.label }}</span>
+                  <span class="muted">{{ g.items.length }} 条任务</span>
+                </div>
+                <div class="task-row" v-for="t in g.items" :key="t.id">
+                  <div class="task-time">{{ timeOnly(t.scheduled_at) }}</div>
+                  <div class="task-body">
+                    <div class="task-preview">{{ t.post_preview || '（无内容预览）' }}</div>
+                    <div class="task-meta">
+                      <el-tag :type="statusType(t.status)" size="small">{{ statusText(t.status) }}</el-tag>
+                      <span>计划：{{ fmt(t.scheduled_at) }}</span>
+                      <span v-if="t.published_at">发布：{{ fmt(t.published_at) }}</span>
+                      <span v-if="t.external_post_id">推文 ID：{{ t.external_post_id }}</span>
+                      <span v-if="t.error_message" class="error-text">错误：{{ t.error_message }}</span>
+                    </div>
+                  </div>
+                  <div class="task-actions">
+                    <el-button v-if="canRetry(t)" link type="primary" size="small" @click="retryTask(t)">重试</el-button>
+                    <el-button v-if="t.status === 'pending'" link type="warning" size="small" @click="cancelTask(t)">取消</el-button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <el-empty v-else-if="!loading.tasks" description="暂无发布任务"></el-empty>
+          </div>
+
+          <!-- 经验库 -->
+          <div v-if="page === 'experience'" v-loading="loading.experience">
+            <div class="exp-hint">生成草稿时会自动检索相关素材，也可在生成时手动选择。</div>
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-input
+                  v-model="expQuery"
+                  placeholder="搜索标题、分类或片段"
+                  clearable
+                  style="width: 260px"
+                  @keyup.enter="loadExperience"
+                  @clear="loadExperience"
+                ></el-input>
+                <el-button type="primary" @click="loadExperience">搜索</el-button>
+              </div>
+              <el-button type="primary" @click="openExpDialog(null)">新建素材</el-button>
+            </div>
+
+            <div class="panel">
+              <el-table :data="experiences">
+                <el-table-column label="分类" width="120">
+                  <template #default="scope">{{ scope.row.category || '-' }}</template>
+                </el-table-column>
+                <el-table-column prop="title" label="标题" min-width="220"></el-table-column>
+                <el-table-column label="标签" min-width="180">
+                  <template #default="scope">
+                    <el-tag v-for="t in scope.row.tags" :key="t" size="small" class="tag-gap">{{ t }}</el-tag>
+                    <span v-if="!scope.row.tags || !scope.row.tags.length" class="muted">-</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="启用" width="80">
+                  <template #default="scope">
+                    <el-switch v-model="scope.row.enabled" @change="toggleExperience(scope.row)"></el-switch>
+                  </template>
+                </el-table-column>
+                <el-table-column label="创建时间" width="170">
+                  <template #default="scope">{{ fmt(scope.row.created_at) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="130" fixed="right">
+                  <template #default="scope">
+                    <el-button link type="primary" size="small" @click="openExpDialog(scope.row)">编辑</el-button>
+                    <el-button link type="danger" size="small" @click="deleteExperience(scope.row)">删除</el-button>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="暂无经验素材" :image-size="70"></el-empty>
+                </template>
+              </el-table>
+            </div>
+
+            <el-dialog v-model="expDialog" :title="expEditing ? '编辑素材' : '新建素材'" width="640px">
+              <el-form :model="expForm" label-width="96px">
+                <div class="form-grid">
+                  <el-form-item label="分类">
+                    <el-input v-model="expForm.category" placeholder="例如 自动化 / 成本"></el-input>
+                  </el-form-item>
+                  <el-form-item label="标签">
+                    <el-input v-model="tagsText" placeholder="逗号分隔，例如 n8n,效率"></el-input>
+                  </el-form-item>
+                </div>
+                <el-form-item label="标题">
+                  <el-input v-model="expForm.title" placeholder="一句话概括这条经验"></el-input>
+                </el-form-item>
+                <el-form-item label="场景">
+                  <el-input v-model="expForm.context" type="textarea" :rows="2" placeholder="当时的背景和问题"></el-input>
+                </el-form-item>
+                <el-form-item label="我做了什么">
+                  <el-input v-model="expForm.what_i_did" type="textarea" :rows="3" placeholder="具体做法"></el-input>
+                </el-form-item>
+                <el-form-item label="结果">
+                  <el-input v-model="expForm.result" type="textarea" :rows="2" placeholder="量化或定性的结果"></el-input>
+                </el-form-item>
+                <el-form-item label="局限">
+                  <el-input v-model="expForm.limitation" type="textarea" :rows="2" placeholder="不适用的情况"></el-input>
+                </el-form-item>
+                <el-form-item label="可引用片段">
+                  <el-input v-model="expForm.snippet" type="textarea" :rows="2" placeholder="可以直接引用的短句"></el-input>
+                </el-form-item>
+                <el-form-item label="启用">
+                  <el-switch v-model="expForm.enabled"></el-switch>
+                </el-form-item>
+              </el-form>
+              <template #footer>
+                <el-button @click="expDialog = false">取消</el-button>
+                <el-button type="primary" :loading="expSaving" @click="saveExperience">保存</el-button>
+              </template>
+            </el-dialog>
+          </div>
+
+          <!-- 文风库 -->
+          <div v-if="page === 'styles'" v-loading="loading.styles">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <el-input v-model="styleQuery" placeholder="搜索名称或说明" clearable style="width: 260px" @keyup.enter="loadStyles"></el-input>
+                <el-button @click="loadStyles">搜索</el-button>
+              </div>
+              <el-button type="primary" @click="openStyleDialog(null)">新建文风</el-button>
+            </div>
+            <div class="muted" style="margin-bottom: 12px">
+              文风库只描述「怎么说」，不提供事实。生成草稿时选择文风，模型会按它的口吻、结构、emoji 习惯来写，事实仍然只来自素材。
+              可以把别人的帖子文字或 X 链接贴进来，让模型自动提炼成文风模板。
+            </div>
+            <el-table :data="styles" size="small">
+              <el-table-column prop="name" label="名称" width="150"></el-table-column>
+              <el-table-column label="风格说明" min-width="360">
+                <template #default="scope">
+                  <div class="clamp-3">{{ scope.row.description }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="示例" width="220">
+                <template #default="scope">
+                  <div class="clamp-3 muted">{{ scope.row.sample_text || '—' }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="状态" width="90">
+                <template #default="scope">
+                  <el-tag size="small" :type="scope.row.enabled ? 'success' : 'info'">{{ scope.row.enabled ? '启用' : '停用' }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="150">
+                <template #default="scope">
+                  <el-button link type="primary" size="small" @click="openStyleDialog(scope.row)">编辑</el-button>
+                  <el-button link type="danger" size="small" @click="deleteStyle(scope.row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-dialog v-model="styleDialog" :title="styleFormId ? '编辑文风' : '新建文风'" width="680px">
+              <el-form :model="styleForm" label-width="90px">
+                <el-form-item label="名称">
+                  <el-input v-model="styleForm.name" placeholder="例如 清单体口语风"></el-input>
+                </el-form-item>
+                <el-form-item label="风格说明">
+                  <el-input v-model="styleForm.description" type="textarea" :rows="7" placeholder="口吻、结构、emoji 习惯、结尾方式等写作指令"></el-input>
+                </el-form-item>
+                <el-form-item label="示例内容">
+                  <el-input v-model="styleForm.sample_text" type="textarea" :rows="5" placeholder="粘贴一段别人的帖子，仅作风格参考，模型不会照抄事实"></el-input>
+                </el-form-item>
+                <el-form-item label="来源链接">
+                  <el-input v-model="styleForm.source_url" placeholder="可选，原帖地址"></el-input>
+                </el-form-item>
+                <el-form-item label="启用">
+                  <el-switch v-model="styleForm.enabled"></el-switch>
+                </el-form-item>
+              </el-form>
+              <el-divider content-position="left">从示例自动提炼</el-divider>
+              <el-input v-model="styleAnalyzeText" type="textarea" :rows="4" placeholder="粘贴帖子文字；留空则尝试读取下面的 X 链接"></el-input>
+              <el-input v-model="styleAnalyzeUrl" placeholder="可选：https://x.com/user/status/..." style="margin-top: 8px"></el-input>
+              <div class="muted" style="font-size: 12px; margin-top: 6px">点「提炼风格」会调用模型，结果自动填入上面的名称、说明和示例，可再手工修改。</div>
+              <template #footer>
+                <el-button :loading="styleAnalyzing" @click="analyzeStyle">提炼风格</el-button>
+                <el-button @click="styleDialog = false">取消</el-button>
+                <el-button type="primary" :loading="styleSaving" @click="saveStyle">保存</el-button>
+              </template>
+            </el-dialog>
+          </div>
+
+          <!-- 观点素材 -->
+          <div v-if="page === 'opinions'" v-loading="loading.opinions">
+            <div class="panel">
+              <div class="panel-title">写一个观察，生成短观点</div>
+              <div class="muted" style="margin-bottom: 10px">
+                只写你真实遇到的事：一个痛点、一句吐槽、一个反常识的发现。AI 只负责把它写成 2–5 行的短帖，不会编造事实。
+              </div>
+              <el-input
+                v-model="opinionSeed"
+                type="textarea"
+                :rows="4"
+                placeholder="例如：客户花 3 天做的后台，其实一个 n8n 工作流 2 小时就能跑起来。"
+              ></el-input>
+              <div class="opinion-controls">
+                <el-select v-model="opinionLanguage" style="width: 110px">
+                  <el-option label="中文" value="zh"></el-option>
+                  <el-option label="英文" value="en"></el-option>
+                </el-select>
+                <el-select v-model="opinionStyleId" clearable placeholder="写作口吻（可选）" style="width: 200px">
+                  <el-option v-for="s in enabledStyles" :key="s.id" :label="s.name" :value="s.id"></el-option>
+                </el-select>
+                <el-input-number v-model="opinionCount" :min="1" :max="5"></el-input-number>
+                <el-button type="primary" :loading="opinionExpanding" @click="expandOpinion">生成候选</el-button>
+              </div>
+            </div>
+
+            <div class="panel" v-if="opinionCandidates.length">
+              <div class="panel-title">候选短评</div>
+              <div class="opinion-card" v-for="(p, idx) in opinionCandidates" :key="idx">
+                <div class="opinion-text">{{ p.content }}</div>
+                <div class="opinion-meta">
+                  <span class="opinion-tags">
+                    <el-tag v-if="isQuestionPost(p.content)" size="small" type="warning">含反问</el-tag>
+                    <span class="muted">X 权重 {{ p.length }} / 280</span>
+                  </span>
+                  <div>
+                    <el-button link type="primary" size="small" @click="copyDraftText(p.content)">复制</el-button>
+                    <el-button
+                      link
+                      type="primary"
+                      size="small"
+                      :loading="opinionSavingIndex === idx"
+                      :disabled="opinionSavedIndexes.indexOf(idx) !== -1"
+                      @click="saveOpinionCandidate(p, idx)"
+                    >{{ opinionSavedIndexes.indexOf(idx) !== -1 ? '已存草稿' : '存为草稿' }}</el-button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <div class="panel-title">社区抱怨</div>
+                <el-button size="small" :loading="complaintLoading" @click="scanComplaints">扫描最近 7 天</el-button>
+              </div>
+              <div class="muted" style="margin-bottom: 10px">
+                从最近采集的 Reddit、Hacker News、GitHub Issues、Stack Overflow 里提取真实吐槽和争议句，点「用作观点」会填到上方输入框，再改写成你自己的话。
+              </div>
+              <el-empty v-if="!complaints.length" description="还没有扫描结果" :image-size="60"></el-empty>
+              <div class="opinion-card" v-for="(c, i) in complaints" :key="i">
+                <div class="opinion-text">{{ c.idea }}</div>
+                <div class="opinion-question" v-if="c.question">反问：{{ c.question }}</div>
+                <div class="opinion-evidence muted" v-if="c.evidence">{{ c.evidence }}</div>
+                <div class="opinion-meta">
+                  <a :href="c.source_url" target="_blank" rel="noopener" class="muted">{{ c.source_name }} · {{ c.item_title }}</a>
+                  <el-button link type="primary" size="small" @click="useComplaint(c)">用作观点</el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 设置 -->
+          <div v-if="page === 'settings'" v-loading="loading.settings">
+            <div class="settings-grid">
+              <div class="panel">
+                <div class="panel-title">X 账号</div>
+                <div v-if="xStatus">
+                  <div class="kv">
+                    <span>连接状态</span>
+                    <el-tag :type="xStatus.connected ? 'success' : 'info'" size="small">{{ xStatus.connected ? '已连接' : '未连接' }}</el-tag>
+                  </div>
+                  <div class="kv" v-if="xStatus.connected">
+                    <span>账号</span>
+                    <b>@{{ xStatus.username }}</b>
+                  </div>
+                  <div class="kv" v-if="xStatus.expires_at">
+                    <span>令牌过期时间</span>
+                    <span>{{ fmt(xStatus.expires_at) }}</span>
+                  </div>
+                  <div class="alert" v-if="!xStatus.client_configured">
+                    填入 X 开发者应用的 Client ID 后即可发起授权。回调地址必须与开发者后台完全一致。
+                  </div>
+                  <div v-if="!xStatus.connected" style="display: grid; gap: 10px; margin-top: 12px">
+                    <el-input v-model="settingsForm.x_client_id" placeholder="Client ID"></el-input>
+                    <el-input
+                      v-model="settingsForm.x_client_secret"
+                      type="password"
+                      show-password
+                      :placeholder="xStatus.client_secret_configured ? 'Client Secret 已配置，留空不修改' : 'Client Secret'"
+                    ></el-input>
+                    <el-input v-model="settingsForm.x_redirect_uri" placeholder="回调地址"></el-input>
+                    <el-button :loading="savingX" @click="saveXConfig">保存 X 配置</el-button>
+                  </div>
+                  <div class="card-actions">
+                    <el-button v-if="xStatus.connected" type="danger" plain @click="disconnectX">断开连接</el-button>
+                    <el-button v-else type="primary" :disabled="!xStatus.client_configured" @click="connectX">连接 X 账号</el-button>
+                  </div>
+                </div>
+                <el-empty v-else description="正在读取账号状态" :image-size="60"></el-empty>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">模型服务</div>
+                <div v-if="settings">
+                  <div class="kv">
+                    <span>配置状态</span>
+                    <el-tag :type="settings.llm_configured ? 'success' : 'danger'" size="small">{{ settings.llm_configured ? '已配置' : '未配置' }}</el-tag>
+                  </div>
+                  <div class="kv">
+                    <span>模型名称</span>
+                    <b>{{ settings.llm_model || '-' }}</b>
+                  </div>
+                  <div class="kv">
+                    <span>接口地址</span>
+                    <span>{{ settings.llm_base_url || '-' }}</span>
+                  </div>
+                  <div class="alert" v-if="!settings.llm_configured">还没有配置模型密钥，生成草稿会失败。在下方填写即可。</div>
+                  <div style="display: grid; gap: 10px; margin-top: 14px">
+                    <el-input v-model="settingsForm.llm_base_url" placeholder="接口地址，如 https://api.deepseek.com/v1"></el-input>
+                    <el-input v-model="settingsForm.llm_model" placeholder="模型名称，如 deepseek-chat"></el-input>
+                    <el-input
+                      v-model="settingsForm.llm_api_key"
+                      type="password"
+                      show-password
+                      :placeholder="settings.llm_configured ? '密钥已配置，留空不修改' : 'API Key'"
+                    ></el-input>
+                    <el-button type="primary" :loading="savingLlm" @click="saveLlmConfig">保存模型配置</el-button>
+                  </div>
+                </div>
+                <el-empty v-else description="正在读取模型配置" :image-size="60"></el-empty>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">GitHub 采集</div>
+                <div v-if="settings">
+                  <div class="kv">
+                    <span>Token 状态</span>
+                    <el-tag :type="settings.github_token_configured ? 'success' : 'info'" size="small">
+                      {{ settings.github_token_configured ? '已配置 ' + settings.github_token_masked : '未配置' }}
+                    </el-tag>
+                  </div>
+                  <div class="muted" style="margin-top: 10px">
+                    只勾选 public_repo 只读权限即可。Token 只用于公开仓库搜索与元数据读取，不授予写入权限。
+                  </div>
+                  <div style="display: grid; gap: 10px; margin-top: 14px">
+                    <el-input
+                      v-model="settingsForm.github_token"
+                      type="password"
+                      show-password
+                      :placeholder="settings.github_token_configured ? 'Token 已配置，留空不修改' : 'GitHub Personal Access Token'"
+                    ></el-input>
+                    <el-button type="primary" :loading="savingGithub" @click="saveGithubToken">保存 GitHub 配置</el-button>
+                  </div>
+                </div>
+                <el-empty v-else description="正在读取 GitHub 配置" :image-size="60"></el-empty>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">翻译通道</div>
+                <div v-if="settings">
+                  <div class="muted" style="margin-bottom: 12px">
+                    候选池、GitHub 榜单与内容详情的英文标题和摘要都按这里的通道翻译，译文会缓存，不重复请求。
+                  </div>
+                  <el-radio-group v-model="settingsForm.translate_provider">
+                    <el-radio value="free">免费通道（Bing + MyMemory）</el-radio>
+                    <el-radio value="llm">大模型（消耗额度）</el-radio>
+                  </el-radio-group>
+                  <div class="muted" style="margin-top: 10px">
+                    免费通道不需要 Key，不消耗模型额度；质量略低于大模型，术语偶尔生硬。当前：{{
+                      settings.translate_provider === 'llm' ? '大模型' : '免费通道'
+                    }}
+                  </div>
+                  <el-button
+                    type="primary"
+                    style="margin-top: 14px"
+                    :loading="savingTranslate"
+                    @click="saveTranslateProvider"
+                  >保存翻译通道</el-button>
+                </div>
+                <el-empty v-else description="正在读取翻译配置" :image-size="60"></el-empty>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">评论接口 Sorsa</div>
+                <div v-if="sorsaStatus">
+                  <div class="kv">
+                    <span>API Key</span>
+                    <el-tag :type="sorsaStatus.configured ? 'success' : 'info'" size="small">
+                      {{ sorsaStatus.configured ? '已配置 ' + sorsaStatus.key_masked : '未配置' }}
+                    </el-tag>
+                  </div>
+                  <div class="kv" v-if="sorsaUsage">
+                    <span>免费额度</span>
+                    <span>剩余 {{ sorsaUsage.remaining_requests }} / {{ sorsaUsage.key_requests }} 次</span>
+                  </div>
+                  <div class="muted" style="margin-top: 10px">
+                    「自动抓评论」走 Sorsa：纯接口、不需要浏览器和 X 登录态，服务器也能用。
+                    新账号送 100 次免费请求（约 2000 条评论），不绑卡、永不过期。
+                    去 <a href="https://www.sorsa.io/" target="_blank" rel="noopener">sorsa.io</a> 注册后拿 Key。
+                  </div>
+                  <div style="display: grid; gap: 10px; margin-top: 14px">
+                    <el-input
+                      v-model="settingsForm.sorsa_api_key"
+                      type="password"
+                      show-password
+                      :placeholder="sorsaStatus.configured ? 'Key 已配置，留空不修改' : 'Sorsa API Key'"
+                    ></el-input>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap">
+                      <el-button type="primary" :loading="savingSorsa" @click="saveSorsaKey">保存 Key</el-button>
+                      <el-button :loading="checkingSorsaUsage" :disabled="!sorsaStatus.configured" @click="loadSorsaUsage">查看用量</el-button>
+                      <el-button :loading="testingSorsa" :disabled="!sorsaStatus.configured" @click="testSorsa">测试抓评论</el-button>
+                    </div>
+                  </div>
+                </div>
+                <el-empty v-else description="正在读取评论接口配置" :image-size="60"></el-empty>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">Tabbit 读取</div>
+                <div v-if="tabbitStatus">
+                  <div class="kv">
+                    <span>Token 状态</span>
+                    <el-tag :type="tabbitStatus.configured ? 'success' : 'info'" size="small">
+                      {{ tabbitStatus.configured ? '已配置 ' + tabbitStatus.token_masked : '未配置' }}
+                    </el-tag>
+                  </div>
+                  <div class="muted" style="margin-top: 10px">
+                    本机连不上 x.com，评论抓不到。Tabbit 能在它自己的环境里打开链接并总结页面（含评论），
+                    填一个 Tabbit 登录 token 后，「X 帖拆解」就能直接读它的总结。
+                    token 存在浏览器 cookie 里，形如 <code>token=eyJhbGci...</code>，只用于读你自己的会话。
+                  </div>
+                  <div style="display: grid; gap: 10px; margin-top: 14px">
+                    <el-input
+                      v-model="settingsForm.tabbit_token"
+                      type="password"
+                      show-password
+                      :placeholder="tabbitStatus.configured ? 'Token 已配置，留空不修改' : 'Tabbit 登录 token'"
+                    ></el-input>
+                    <el-button type="primary" :loading="savingTabbit" @click="saveTabbitToken">保存 Tabbit Token</el-button>
+                  </div>
+                </div>
+                <el-empty v-else description="正在读取 Tabbit 配置" :image-size="60"></el-empty>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">每日发布上限</div>
+                <div class="muted" style="margin-bottom: 14px">限制每天自动发布的数量，范围 1 到 20 条。</div>
+                <div class="schedule-row">
+                  <el-input-number v-model="maxPosts" :min="1" :max="20"></el-input-number>
+                  <el-button type="primary" :loading="savingMaxPosts" @click="saveMaxPosts">保存</el-button>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-title">调度器</div>
+                <div v-if="settings">
+                  <div class="kv">
+                    <span>运行状态</span>
+                    <el-tag :type="settings.scheduler_enabled ? 'success' : 'info'" size="small">{{ settings.scheduler_enabled ? '运行中' : '已关闭' }}</el-tag>
+                  </div>
+                  <div class="muted" style="margin-top: 12px">调度器负责定时采集内容源、分析候选内容并发布已排期草稿。</div>
+                </div>
+                <el-empty v-else description="正在读取调度器状态" :image-size="60"></el-empty>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./vendor/vue.global.prod.js"></script>
+  <script src="./vendor/index.full.min.js"></script>
+  <script src="./app.js?v=20261214c"></script>
+</body>
+</html>

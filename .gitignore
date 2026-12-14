@@ -1,0 +1,54 @@
+# ---------- 密钥与本地数据（绝对不能提交）----------
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+app/data/
+data/
+
+# ---------- Python ----------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---------- macOS / exFAT 噪声 ----------
+# exFAT 盘上每个文件都有一个 ._ 影子文件，必须整类排除
+._*
+.DS_Store
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# ---------- 本机工具与临时产物 ----------
+.private/
+.screenshots/
+.trae-html-share-packages/
+.workbuddy-ai/
+*.log
+logs/
+
+# ---------- 与主项目无关的其他子项目 ----------
+# pelican-bike 是另一条产品线（单车短视频），images 是它的素材
+pelican-bike/
+images/
+
+# ---------- 内部文档（运营策略 / 需求日志，不对外公开）----------
+# 文件仍在本机，只是不进仓库；要公开就把对应行删掉
+AI_Content_Radar_X_运营与技术实施方案.md
+X_AI_Content_Automation_Plan.md
+需求汇总.md
+
+# ---------- 视频产物（脚本进仓库，成片不进）----------
+video/tmp/
+video/*.mp4
+!video/X_Content_Studio_介绍视频_16x9_自然配音版.mp4
+video/cover.png
+video/cover_v2.png
