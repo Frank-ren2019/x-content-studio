@@ -53,7 +53,7 @@
 要求 Python 3.11+（开发环境用 3.13）。
 
 ```bash
-git clone <你的仓库地址> x-content-studio
+git clone https://github.com/Frank-ren2019/x-content-studio.git
 cd x-content-studio
 
 python3 -m venv app/.venv
