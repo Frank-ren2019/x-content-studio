@@ -176,6 +176,17 @@ body {
   padding: 12px;
 }
 
+/* AGPL §13：对外提供服务时要给出源码入口 */
+.sidebar-foot .src-link {
+  color: #64748b;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sidebar-foot .src-link:hover {
+  color: #0f172a;
+}
+
 .main {
   margin-left: 232px;
   min-height: 100vh;
