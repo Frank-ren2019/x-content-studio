@@ -4,7 +4,32 @@
 
 面向的是"一个人运营一个技术账号"这种场景——你需要的不是又一个 AI 写作框，而是一条能每天稳定出稿、并且出稿口径不会跑偏的流水线。
 
-![封面](video/cover_enhanced.png)
+![概览](docs/images/overview.png)
+
+## 界面
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/items.png" alt="候选池"><br>
+      <sub><b>候选池</b>：多源素材自动去重，带译文和话题归属，点一下就进生成</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/images/github.png" alt="GitHub 榜"><br>
+      <sub><b>GitHub 实用性榜</b>：按可用性打分，不只看 star</sub>
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <img src="docs/images/hot.png" alt="热点榜"><br>
+      <sub><b>热榜雷达</b>：动量、跨榜共现、只看跟我相关</sub>
+    </td>
+    <td>
+      <img src="docs/images/drafts.png" alt="草稿审核"><br>
+      <sub><b>草稿审核</b>：事实断言 + 风险标记，人工过一遍才进排期</sub>
+    </td>
+  </tr>
+</table>
 
 ## 它解决什么问题
 
