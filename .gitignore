@@ -52,3 +52,6 @@ video/*.mp4
 !video/X_Content_Studio_介绍视频_16x9_自然配音版.mp4
 video/cover.png
 video/cover_v2.png
+
+# ---------- 独立 Chrome 扩展（不属于 x-content-studio 仓库）----------
+x-insight-extension/
