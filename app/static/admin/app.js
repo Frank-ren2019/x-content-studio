@@ -81,6 +81,8 @@ const SOURCE_TYPES = {
   hackernews: 'Hacker News',
   stackexchange: 'Stack Overflow',
   reddit: 'Reddit',
+  v2ex: 'V2EX 免费赠送',
+  tg_channel: 'Telegram 频道（网页版）',
 };
 
 const SCORE_LABELS = [
@@ -237,7 +239,7 @@ Vue.createApp({
       leadMinSignal: 50,
       /* 候选池 */
       items: { total: 0, items: [] },
-      itemQuery: { status: '', q: '', page: 1, page_size: 20 },
+      itemQuery: { status: '', kind: '', q: '', page: 1, page_size: 20 },
       analyzingId: null,
       batchAnalyzing: false,
       batchDone: 0,
@@ -468,12 +470,14 @@ Vue.createApp({
     },
     sourceConfigHint() {
       const hints = {
-        rss: '可选：max_age_hours（只保留最近 N 小时）、keywords（标题或摘要命中才入库）',
+        rss: '可选：max_age_hours、keywords。羊毛雷达线报 RSS 填 http://icb.qd.je/api.php?action=deals&format=rss',
         hackernews: '必填 mode：top / ask / show / discussion；可选 keywords、limit、min_comments（discussion 默认 40）',
         github: '必填 repos：仓库列表，例如 ["n8n-io/n8n"]',
         github_issues: '必填 queries：GitHub 搜索语句列表，例如 ["repo:n8n-io/n8n is:issue state:open"]；也可只填 repos',
         stackexchange: '必填 tags：标签列表，例如 ["fastapi","python"]；可选 site、limit、min_score',
         reddit: '必填 subreddits：例如 ["SaaS","LocalLLaMA"]；可选 limit；默认抓高赞评论，可用 include_comments、comment_posts、comment_limit 控制',
+        v2ex: '可选 node（默认 free）、limit（默认 30）、keywords（命中才入库）。地址留空即可',
+        tg_channel: '必填 channel：频道名如 baipiaotg；可选 limit、keywords。地址留空即可',
       };
       return '配置说明：' + (hints[this.sourceForm.source_type] || 'JSON 对象');
     },
@@ -1298,6 +1302,7 @@ Vue.createApp({
       this.loading.items = true;
       const params = new URLSearchParams();
       if (this.itemQuery.status) params.set('status', this.itemQuery.status);
+      if (this.itemQuery.kind) params.set('kind', this.itemQuery.kind);
       if (this.itemQuery.q) params.set('q', this.itemQuery.q);
       params.set('page', String(this.itemQuery.page));
       params.set('page_size', String(this.itemQuery.page_size));
@@ -1855,7 +1860,8 @@ Vue.createApp({
     },
 
     async generateOneForWeek(day) {
-      const body = { kind: day.kind, goal: day.goal };
+      const genKind = day.gen_kind || day.kind;
+      const body = { kind: genKind, goal: day.goal };
       if (day.repo_id) body.repo_id = day.repo_id;
       if (day.item_id) body.item_id = day.item_id;
       const gen = await this.req('/api/pillars/generate', { method: 'POST', body: body });
@@ -1866,7 +1872,7 @@ Vue.createApp({
       }
       const saved = await this.req('/api/pillars/save', {
         method: 'POST',
-        body: { kind: day.kind, goal: day.goal, item_id: gen.item_id || day.item_id, result: gen.result },
+        body: { kind: genKind, goal: day.goal, item_id: gen.item_id || day.item_id, result: gen.result },
       });
       if (!saved || !saved.draft) return false;
       day.status = '已存 #' + saved.draft.id;

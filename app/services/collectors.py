@@ -379,6 +379,121 @@ def fetch_reddit(source: ContentSource) -> list[dict]:
     return items
 
 
+def fetch_v2ex(source: ContentSource) -> list[dict]:
+    """V2EX 免费赠送节点：官方 JSON 接口，免登录。
+    可在 config.node 指定节点（默认 free），config.limit 控制条数。"""
+    config = source.config or {}
+    node = str(config.get("node") or "free")
+    limit = min(max(int(config.get("limit") or 30), 1), 100)
+    keywords = [str(k).lower() for k in config.get("keywords") or []]
+    with httpx.Client(
+        timeout=25, follow_redirects=True, headers={"User-Agent": BROWSER_UA}
+    ) as client:
+        resp = client.get(
+            "https://v2ex.com/api/topics/show.json", params={"node_name": node}
+        )
+    if resp.status_code != 200:
+        raise RuntimeError(f"V2EX 请求失败 {resp.status_code}")
+    try:
+        rows = resp.json()
+    except ValueError:
+        raise RuntimeError("V2EX 返回的不是合法 JSON")
+    if not isinstance(rows, list):
+        raise RuntimeError("V2EX 返回结构异常")
+    items: list[dict] = []
+    for row in rows[:limit]:
+        title = strip_html(row.get("title") or "")
+        url = row.get("url") or ""
+        if not title or not url:
+            continue
+        content = strip_html(row.get("content") or "")
+        if keywords and not _matches_keywords(f"{title} {content}", keywords):
+            continue
+        created = row.get("created")
+        published_at = (
+            datetime.fromtimestamp(int(created), tz=timezone.utc).replace(tzinfo=None)
+            if created
+            else None
+        )
+        author = (row.get("member") or {}).get("username") or ""
+        items.append(
+            {
+                "url": url,
+                "title": truncate(title, 480),
+                "summary": truncate(
+                    f"{content}\n\n回复: {row.get('replies', 0)} · V2EX/{node}", 4000
+                ),
+                "author": author,
+                "published_at": published_at,
+                "source_meta": {"kind": "deal", "deal_node": node, "deal_source": "v2ex"},
+            }
+        )
+    return items
+
+
+def fetch_tg_channel(source: ContentSource) -> list[dict]:
+    """Telegram 公开频道网页版（t.me/s/<channel>），免登录抓取。
+    在 config.channel 指定频道名（默认 baipiaotg）。用 data-post 切分消息，
+    解析消息文本、时间与链接。网页版不稳定时抛错并落库，由后台查看。"""
+    config = source.config or {}
+    channel = str(config.get("channel") or "baipiaotg").strip().lstrip("@")
+    if not channel:
+        raise RuntimeError("TG 频道来源需在 config 中配置 channel")
+    limit = min(max(int(config.get("limit") or 30), 1), 100)
+    keywords = [str(k).lower() for k in config.get("keywords") or []]
+    with httpx.Client(
+        timeout=25, follow_redirects=True, headers={"User-Agent": BROWSER_UA}
+    ) as client:
+        resp = client.get(f"https://t.me/s/{channel}")
+    if resp.status_code != 200:
+        raise RuntimeError(f"TG 频道请求失败 {resp.status_code}")
+    html = resp.text
+    # 每条消息容器带 data-post="<channel>/<id>"（在 tgme_widget_message 上）
+    blocks = html.split('data-post="')
+    items: list[dict] = []
+    for block in blocks[1:]:
+        post_id = block.split('"', 1)[0]
+        if not post_id or "/" not in post_id or not post_id.startswith(channel + "/"):
+            continue
+        # 消息正文：取 tgme_widget_message_text 到下一个标签之间的 HTML，去标签
+        text_match = re.search(
+            r'tgme_widget_message_text[^>]*>(.*?)</div>', block, re.DOTALL
+        )
+        if not text_match:
+            continue
+        raw_text = text_match.group(1)
+        # 保留换行：把 <br> 换成换行，再剥离其余标签
+        text = strip_html(re.sub(r"<br\s*/?>", "\n", raw_text)).strip()
+        if not text:
+            continue
+        title = truncate(text.split("\n", 1)[0], 480)
+        if keywords and not _matches_keywords(text, keywords):
+            continue
+        # 时间
+        time_match = re.search(r'<time datetime="([^"]+)"', block)
+        published_at = parse_dt(time_match.group(1)) if time_match else None
+        link = f"https://t.me/{post_id}"
+        items.append(
+            {
+                "url": link,
+                "title": title,
+                "summary": truncate(text, 4000),
+                "author": channel,
+                "published_at": published_at,
+                "source_meta": {
+                    "kind": "deal",
+                    "deal_source": "telegram",
+                    "deal_channel": channel,
+                },
+            }
+        )
+        if len(items) >= limit:
+            break
+    if not items:
+        raise RuntimeError("TG 频道没解析到消息（页面结构可能变了或需要登录）")
+    return items
+
+
 FETCHERS = {
     "rss": fetch_rss,
     "github": fetch_github,
@@ -386,6 +501,8 @@ FETCHERS = {
     "hackernews": fetch_hackernews,
     "stackexchange": fetch_stackexchange,
     "reddit": fetch_reddit,
+    "v2ex": fetch_v2ex,
+    "tg_channel": fetch_tg_channel,
 }
 
 

@@ -9,7 +9,7 @@ class LoginIn(BaseModel):
 class SourceIn(BaseModel):
     name: str
     source_type: str = Field(
-        pattern="^(rss|github|github_issues|hackernews|stackexchange|reddit|manual_x|manual_github)$"
+        pattern="^(rss|github|github_issues|hackernews|stackexchange|reddit|v2ex|tg_channel|manual_x|manual_github)$"
     )
     url: str = ""
     config: dict = {}

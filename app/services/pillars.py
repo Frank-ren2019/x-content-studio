@@ -193,8 +193,57 @@ def policy_feed(db: Session, limit: int = 20, q: str = "") -> list[dict]:
     return _feed(db, POLICY_STRONG, POLICY_WEAK, limit, q, min_score=8)
 
 
+def deal_feed(db: Session, limit: int = 20, q: str = "") -> list[dict]:
+    """羊毛线报素材：候选池里 source_meta.kind=deal 的条目（羊毛雷达 / V2EX / TG 频道）。
+
+    线报本身就是"免费 / 优惠 / 领取"类资源，不依赖关键词打分，直接按发布时间排，
+    并标记 is_deal，供资源分享 / 工具发现栏目优先采纳。
+    """
+    stmt = (
+        select(CollectedItem, ContentSource.name)
+        .join(ContentSource, CollectedItem.source_id == ContentSource.id, isouter=True)
+        .where(CollectedItem.source_meta["kind"].as_string() == "deal")
+    )
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(or_(CollectedItem.title.ilike(like), CollectedItem.summary.ilike(like)))
+    stmt = stmt.order_by(
+        CollectedItem.published_at.is_(None),
+        CollectedItem.published_at.desc(),
+        CollectedItem.id.desc(),
+    ).limit(max(1, min(60, limit * 3)))
+    rows = []
+    for item, source_name in db.execute(stmt).all():
+        rows.append(
+            {
+                "item_id": item.id,
+                "title": item.title,
+                "title_zh": item.title_zh or "",
+                "summary": truncate(item.summary or "", 300),
+                "url": item.canonical_url,
+                "author": item.author or "",
+                "source_name": source_name or "",
+                "published_at": item.published_at.isoformat() + "Z" if item.published_at else None,
+                "score": item.score,
+                "match_score": 20,  # 线报直接就是资源类素材，给高相关分排在最前
+                "is_deal": True,
+            }
+        )
+    return rows[: max(1, min(60, limit))]
+
+
 def resource_feed(db: Session, limit: int = 20, q: str = "") -> list[dict]:
-    return _feed(db, RESOURCE_STRONG, RESOURCE_WEAK, limit, q, min_score=6)
+    """资源分享素材：羊毛线报优先，其后接关键词命中的普通资源，去重。"""
+    deals = deal_feed(db, limit, q)
+    seen = {row["item_id"] for row in deals}
+    for row in _feed(db, RESOURCE_STRONG, RESOURCE_WEAK, limit, q, min_score=6):
+        if row["item_id"] in seen:
+            continue
+        deals.append(row)
+        seen.add(row["item_id"])
+        if len(deals) >= limit:
+            break
+    return deals[: max(1, min(60, limit))]
 
 
 def github_picks(db: Session, window: str = "trending", limit: int = 20, q: str = "") -> dict:
@@ -615,8 +664,17 @@ def week_plan(
     resource_items = [
         row
         for row in resource_feed(db, 8)
-        if row.get("item_id") not in exclude_item_ids and (row.get("match_score") or 0) >= 7
+        if row.get("item_id") not in exclude_item_ids
+        and not row.get("is_deal")  # 线报已预分配给工具发现/资源分享专用池，普通路径不再重复占用
+        and (row.get("match_score") or 0) >= 7
     ]
+    # 羊毛线报：工具发现优先采纳，资源分享用剩余的；都用 resource 写作模板成稿。
+    # 按周计划顺序，周三「资源分享」排在周四/周六「工具发现」前面，若只有一个池子
+    # 会被资源分享先取走。这里按槽位数量预分配，确保工具发现的线报份额不被抢。
+    deal_items = [row for row in deal_feed(db, 8) if row.get("item_id") not in exclude_item_ids]
+    fresh_slot_count = sum(1 for s in WEEK_SLOTS if s["pick"] == "fresh")
+    fresh_deals = deal_items[:fresh_slot_count]
+    resource_deals = deal_items[fresh_slot_count:]
     used_item_ids: set[int] = set()
 
     days = []
@@ -625,18 +683,44 @@ def week_plan(
             "day": slot["day"],
             "slot": slot["slot"],
             "kind": slot["kind"],
+            "gen_kind": slot["kind"],  # 实际写作模板：线报条目用 resource，不用仓库模板
             "kind_label": KIND_LABELS.get(slot["kind"], ""),
             "goal": slot["goal"],
             "goal_label": GOAL_LABELS.get(slot["goal"], ""),
             "ready": False,
             "repo_id": None,
             "item_id": None,
+            "is_deal": False,
             "title": "",
             "desc": "",
             "meta": "",
         }
+
+        def take_deal(target_day, pool):
+            """从指定线报池塞一条；线报素材按 resource 模板成稿。"""
+            deal = next((row for row in pool if row["item_id"] not in used_item_ids), None)
+            if not deal:
+                return False
+            pool.remove(deal)
+            used_item_ids.add(deal["item_id"])
+            target_day.update(
+                ready=True,
+                item_id=deal["item_id"],
+                gen_kind="resource",
+                is_deal=True,
+                title=deal["title"],
+                desc=deal.get("summary") or "",
+                meta="羊毛线报 · " + (deal.get("source_name") or "线报源"),
+            )
+            return True
+
         pick = slot["pick"]
         if pick in ("tested", "fresh"):
+            # 「工具发现」(fresh) 优先采纳羊毛线报，线报不够再用 GitHub 仓库补位；
+            # 「实测对比」(tested) 保持 GitHub 仓库，不动。
+            if pick == "fresh" and take_deal(day, fresh_deals):
+                days.append(day)
+                continue
             pool = tested if pick == "tested" else fresh
             if pool:
                 repo = pool.pop(0)
@@ -657,20 +741,22 @@ def week_plan(
                 desc=item.get("summary") or "",
                 meta=item.get("source_name") or "",
             )
-        elif pick == "feed" and slot["kind"] == "resource" and resource_items:
-            item = next(
-                (row for row in resource_items if row["item_id"] not in used_item_ids), None
-            )
-            if item:
-                resource_items.remove(item)
-                used_item_ids.add(item["item_id"])
-                day.update(
-                    ready=True,
-                    item_id=item["item_id"],
-                    title=item["title"],
-                    desc=item.get("summary") or "",
-                    meta=item.get("source_name") or "",
+        elif pick == "feed" and slot["kind"] == "resource":
+            # 「资源分享」用剩余的羊毛线报；没有线报再退回到关键词命中的普通资源
+            if not take_deal(day, resource_deals):
+                item = next(
+                    (row for row in resource_items if row["item_id"] not in used_item_ids), None
                 )
+                if item:
+                    resource_items.remove(item)
+                    used_item_ids.add(item["item_id"])
+                    day.update(
+                        ready=True,
+                        item_id=item["item_id"],
+                        title=item["title"],
+                        desc=item.get("summary") or "",
+                        meta=item.get("source_name") or "",
+                    )
         if slot["kind"] and not day["ready"]:
             day["title"] = "缺素材"
             day["desc"] = "候选不够，这天手动贴一条"
@@ -686,5 +772,5 @@ def week_plan(
             "政策判断": sum(1 for d in ready if d["slot"] == "政策判断"),
             "资源分享": sum(1 for d in ready if d["slot"] == "资源分享"),
         },
-        "note": "40% 实测对比 / 25% 工具发现 / 20% 政策判断 / 15% 资源分享，周日复盘。政策、资源候选少时会留空，那天手动贴一条更稳。",
+        "note": "40% 实测对比 / 25% 工具发现 / 20% 政策判断 / 15% 资源分享，周日复盘。工具发现和资源分享优先采纳羊毛线报，线报不足才用 GitHub 仓库 / 普通资源补位；政策候选少时会留空，那天手动贴一条更稳。",
     }

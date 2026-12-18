@@ -539,6 +539,10 @@
                   <el-option label="已生成" value="generated"></el-option>
                   <el-option label="已忽略" value="ignored"></el-option>
                 </el-select>
+                <el-select v-model="itemQuery.kind" placeholder="全部来源" style="width: 130px" @change="searchItems">
+                  <el-option label="全部来源" value=""></el-option>
+                  <el-option label="🐑 只看羊毛线报" value="deal"></el-option>
+                </el-select>
                 <el-input
                   v-model="itemQuery.q"
                   placeholder="搜索标题或摘要"
@@ -560,6 +564,7 @@
               <el-table :data="items.items">
                 <el-table-column label="标题" min-width="320">
                   <template #default="scope">
+                    <el-tag v-if="scope.row.source_meta && scope.row.source_meta.kind === 'deal'" type="warning" size="small" style="margin-right: 6px">羊毛</el-tag>
                     <button type="button" class="link-btn" @click="openItem(scope.row)">{{ scope.row.title }}</button>
                   </template>
                 </el-table-column>
@@ -846,15 +851,16 @@
                 </el-button>
               </div>
               <div class="muted" v-if="!weekPlan.length">
-                按 40% 实测对比 / 25% 工具发现 / 20% 政策判断 / 15% 资源分享 排 6 条，周日复盘。只排素材，不调模型，排完可以逐条改。
+                按 40% 实测对比 / 25% 工具发现 / 20% 政策判断 / 15% 资源分享 排 6 条，周日复盘。工具发现和资源分享优先用羊毛线报，只排素材不调模型，排完可以逐条改。
               </div>
               <template v-else>
                 <div class="muted" style="margin: 6px 0 10px">{{ weekNote }} · 这次可生成 {{ weekReadyCount }} 条</div>
                 <el-table :data="weekPlan">
                   <el-table-column prop="day" label="日期" width="76"></el-table-column>
-                  <el-table-column label="栏目 / 目标" width="190">
+                  <el-table-column label="栏目 / 目标" width="220">
                     <template #default="scope">
                       <span>{{ scope.row.slot }}</span>
+                      <el-tag v-if="scope.row.is_deal" type="warning" size="small" style="margin-left: 6px">羊毛</el-tag>
                       <el-tag v-if="scope.row.goal_label" size="small" type="info" style="margin-left: 6px">{{ scope.row.goal_label }}</el-tag>
                     </template>
                   </el-table-column>

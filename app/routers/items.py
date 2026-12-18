@@ -43,6 +43,7 @@ def _require_item(db: Session, item_id: int) -> CollectedItem:
 def list_items(
     status: str = "",
     q: str = "",
+    kind: str = "",
     page: int = 1,
     page_size: int = 20,
     db: Session = Depends(get_db),
@@ -60,6 +61,9 @@ def list_items(
     )
     if status:
         stmt = stmt.where(CollectedItem.status == status)
+    if kind == "deal":
+        # 线报素材：采集器写入 source_meta.kind=deal（羊毛雷达 / V2EX / TG 频道）
+        stmt = stmt.where(CollectedItem.source_meta["kind"].as_string() == "deal")
     if q:
         like = f"%{q}%"
         stmt = stmt.where(or_(CollectedItem.title.ilike(like), CollectedItem.summary.ilike(like)))

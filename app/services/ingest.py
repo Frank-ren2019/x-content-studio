@@ -41,6 +41,20 @@ def _existing_hashes(db: Session, digests: set[str]) -> set[str]:
     return found
 
 
+def _infer_deal_meta(source: ContentSource) -> dict:
+    """根据来源类型给条目打线报标签，便于候选池/栏目识别。"""
+    cfg = source.config or {}
+    if source.source_type == "v2ex":
+        return {"kind": "deal", "deal_source": "v2ex", "deal_node": cfg.get("node") or "free"}
+    if source.source_type == "tg_channel":
+        return {"kind": "deal", "deal_source": "telegram", "deal_channel": cfg.get("channel") or "baipiaotg"}
+    # 名称/地址含「羊毛」「线报」的 RSS 源（如羊毛雷达）也视为线报
+    marker = f"{source.name or ''} {source.url or ''}"
+    if "羊毛" in marker or "线报" in marker or "xianbao" in marker.lower():
+        return {"kind": "deal", "deal_source": "rss", "deal_name": source.name or ""}
+    return {}
+
+
 def save_items(db: Session, source: ContentSource, raw_items: list[dict]) -> dict:
     stats = {
         "fetched": len(raw_items),
@@ -93,10 +107,12 @@ def save_items(db: Session, source: ContentSource, raw_items: list[dict]) -> dic
             title=title,
             summary=(raw.get("summary") or "").strip(),
             author=(raw.get("author") or "").strip(),
-            published_at=raw.get("published_at"),
-            content_hash=digest,
-            status="new",
-        )
+                published_at=raw.get("published_at"),
+                content_hash=digest,
+                status="new",
+                source_meta=raw.get("source_meta")
+                or _infer_deal_meta(source),
+            )
         try:
             # 每条单独用 SAVEPOINT：定时采集和手动采集同时写库时，
             # 撞唯一约束只丢这一条，不会把整批回滚掉。

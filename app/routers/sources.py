@@ -25,6 +25,8 @@ def _validate(payload: SourceIn) -> None:
         raise HTTPException(status_code=400, detail="Stack Overflow 来源必须在 config 中配置 tags")
     if payload.source_type == "reddit" and not payload.config.get("subreddits"):
         raise HTTPException(status_code=400, detail="Reddit 来源必须在 config 中配置 subreddits")
+    if payload.source_type == "tg_channel" and not payload.config.get("channel"):
+        raise HTTPException(status_code=400, detail="TG 频道来源必须在 config 中配置 channel，如 baipiaotg")
 
 
 @router.get("/api/sources")
